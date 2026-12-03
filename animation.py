@@ -75,24 +75,30 @@ def takeFrame( psi, scalars:dict, frames_dir:str, frame:int, chartType:str, titl
             fig.colorbar( magnetisation )
 
         case 'VORT_PLUS':
+            gradx, grady =  cp.gradient( psi['psi_plus'][:,:,frame], scalars['dx'], scalars['dy'] ) 
             plusVorticity = ax.pcolormesh(
                 handle_array( xMesh ),
                 handle_array( yMesh ),
-                handle_array( psi['psi_plus'][:,:,frame] ) )
+                handle_array( abs(gradx.real * grady.imag - gradx.imag * grady.real) ),
+                vmin=0, vmax=0.05 )
             fig.colorbar( plusVorticity )
 
         case 'VORT_ZERO':
+            gradx, grady =  cp.gradient( psi['psi_zero'][:,:,frame], scalars['dx'], scalars['dy'] ) 
             zeroVorticity = ax.pcolormesh(
                 handle_array( xMesh ),
                 handle_array( yMesh ),
-                handle_array( psi['psi_zero'][:,:,frame] ))
+                handle_array( abs(gradx.real * grady.imag - gradx.imag * grady.real) ),
+                vmin=0, vmax=0.05)
             fig.colorbar( zeroVorticity )
 
         case 'VORT_MINUS':
+            gradx, grady =  cp.gradient( psi['psi_minus'][:,:,frame], scalars['dx'], scalars['dy'] ) 
             minusVorticity = ax.pcolormesh(
                 handle_array( xMesh ),
                 handle_array( yMesh ),
-                handle_array( psi['psi_minus'][:,:,frame] ) )
+                handle_array( abs(gradx.real * grady.imag - gradx.imag * grady.real) ),
+                vmin=0, vmax=0.05 )
             fig.colorbar( minusVorticity )
 
         case 'DENS_PLUS':

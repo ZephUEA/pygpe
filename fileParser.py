@@ -20,9 +20,11 @@ def domainSize( radii, correlator, transitionIndex ):
             return np.array(domainsize)
     return np.array(domainsize)
 
+def sparse_minor(y, _):
+    mantissa = y / 10**np.floor(np.log10(y))
+    return f'{y:g}' if round(mantissa) in (4, 6) else ''
 
-
-def strip_trailing_zero(x, pos):
+def strip_trailing_zero(x, _):
     return f'{x:g}'  # 'g' drops trailing .0 automatically
 
 
@@ -41,7 +43,7 @@ def radial_structure_factor_2d(radii, correlation, k):
     return S
 
 if __name__ == '__main__':
-    isPolar = True
+    isPolar = False
     coarsening = True
 
     if isPolar and coarsening:
@@ -68,8 +70,12 @@ if __name__ == '__main__':
     transitionCorrelations = []
     correlationFunctions = []
     lateCorrelations = []
-    
-    
+
+    totalLength = 1024
+    if coarsening:
+        fig,axs = plt.subplots(nrows=2,figsize=(6,6))
+
+
     quenchTimes = []
     systematicCorrelations = None
     timeFlag = True
@@ -121,93 +127,100 @@ if __name__ == '__main__':
                     testCorrelations = [ correlator[index,:] for index in range( transitionIndex-30, transitionIndex, 5 )]
                 quenchTimes.append( integer ** 2 )
 
-    #             if quenchTime == 25:
-    #                 domainsizes = domainSize( radii, correlator, transitionIndex )
-    #                 if dom25 is None:
-    #                     dom25 = domainsizes
-    #                     dom25Len = 1
-    #                 else:
-    #                     minlength = min( dom25.shape[0], domainsizes.shape[0] )
-    #                     dom25 = dom25[:minlength] + domainsizes[:minlength]
-    #                     dom25Len += 1
+                if quenchTime == 25:
+                    domainsizes = domainSize( radii, correlator, transitionIndex )
+                    if dom25 is None:
+                        dom25 = domainsizes
+                        dom25Len = 1
+                    else:
+                        minlength = min( dom25.shape[0], domainsizes.shape[0] )
+                        dom25 = dom25[:minlength] + domainsizes[:minlength]
+                        dom25Len += 1
                 
-    #             if quenchTime == 400:
-    #                 domainsizes = domainSize( radii, correlator, transitionIndex )
-    #                 if dom400 is None:
-    #                     dom400 = domainsizes
-    #                     dom400Len = 1
-    #                 else:
-    #                     if domainsizes.shape[0] > transitionIndex:
+                if quenchTime == 400:
+                    domainsizes = domainSize( radii, correlator, transitionIndex )
+                    if dom400 is None:
+                        dom400 = domainsizes
+                        dom400Len = 1
+                    else:
+                        if domainsizes.shape[0] > transitionIndex:
 
-    #                         minlength = min( dom400.shape[0], domainsizes.shape[0] )
-    #                         dom400 = dom400[:minlength] + domainsizes[:minlength]
-    #                         dom400Len += 1
+                            minlength = min( dom400.shape[0], domainsizes.shape[0] )
+                            dom400 = dom400[:minlength] + domainsizes[:minlength]
+                            dom400Len += 1
                 
-    #             if quenchTime == 1600:
-    #                 domainsizes = domainSize( radii, correlator, transitionIndex )
-    #                 if dom1600 is None:
-    #                     dom1600 = domainsizes # Why is the transition index 504, but this is failing to produce results?
-    #                     dom1600Len = 1
-    #                 else:
-    #                     if domainsizes.shape[0] > transitionIndex:
-    #                         minlength = min( dom1600.shape[0], domainsizes.shape[0] )
-    #                         dom1600 = dom1600[:minlength] + domainsizes[:minlength]
-    #                         dom1600Len += 1
+                if quenchTime == 1600:
+                    domainsizes = domainSize( radii, correlator, transitionIndex )
+                    if dom1600 is None:
+                        dom1600 = domainsizes # Why is the transition index 504, but this is failing to produce results?
+                        dom1600Len = 1
+                    else:
+                        if domainsizes.shape[0] > transitionIndex:
+                            minlength = min( dom1600.shape[0], domainsizes.shape[0] )
+                            dom1600 = dom1600[:minlength] + domainsizes[:minlength]
+                            dom1600Len += 1
 
-    #             if quenchTime == 3600:
-    #                 domainsizes = domainSize( radii, correlator, transitionIndex )
-    #                 if dom3600 is None:
-    #                     dom3600 = domainsizes
-    #                     dom3600Len = 1
-    #                 else:
-    #                     if domainsizes.shape[0] > transitionIndex:
-    #                         minlength = min( dom3600.shape[0], domainsizes.shape[0] )
-    #                         dom3600 = dom3600[:minlength] + domainsizes[:minlength]
-    #                         dom3600Len += 1
-    #         offset=0
-    #         if timeFlag:
-    #             axs[1].loglog( times[transitionIndex+offset:] , 10**6 * times[transitionIndex+offset:]**(-4/3), color='black' )
-    #             timeFlag = False
-    #         if integer in [5,20,40,60]:
-    #             skip = 4
-    #             axs[1].loglog( times[transitionIndex+offset:len(domainSum):skip] ,  domainSum[transitionIndex+offset::skip] / len( file.keys() ) )
-    #             legends.append( rf'$\tau_Q={quenchTime}$')
+                if quenchTime == 3600:
+                    domainsizes = domainSize( radii, correlator, transitionIndex )
+                    if dom3600 is None:
+                        dom3600 = domainsizes
+                        dom3600Len = 1
+                    else:
+                        if domainsizes.shape[0] > transitionIndex:
+                            minlength = min( dom3600.shape[0], domainsizes.shape[0] )
+                            dom3600 = dom3600[:minlength] + domainsizes[:minlength]
+                            dom3600Len += 1
+            offset=20
+            if timeFlag:
+                axs[1].loglog( times[transitionIndex+offset:]  - times[transitionIndex], times[transitionIndex+offset:]**(2/3), color='black' )
+                # axs[1].loglog( times[transitionIndex+offset:] , 10**6 * times[transitionIndex+offset:]**(-4/3), color='black' )
+                timeFlag = False
+            if integer in [5,20,40,60]:
+                skip = 4
+                # These shouldnt have the same prefactors
+                length = 1024 / np.sqrt( domainSum[transitionIndex+offset::skip] / len( file.keys() )  )
+                axs[1].loglog( times[transitionIndex+offset:len(domainSum):skip] - times[transitionIndex] ,  length )
+                # axs[1].loglog( times[transitionIndex+offset:len(domainSum):skip] - times[transitionIndex] ,  domainSum[transitionIndex+offset::skip] / len( file.keys() ) )
+                legends.append( rf'$\tau_Q={quenchTime}$')
 
-    #     if dom25 is not None:
-    #         axs[0].loglog( times[transitionIndex+offset:]  - times[transitionIndex], 0.3*times[transitionIndex+offset:]**(2/3), color='black' )
-    #         axs[0].loglog( times[transitionIndex+offset:len(dom25)] - times[transitionIndex], dom25[transitionIndex+offset:] / dom25Len ) # Need to divide by the number of runs
-    #     if dom400 is not None:
-    #         axs[0].loglog( times[transitionIndex+offset:len(dom400)] - times[transitionIndex], dom400[transitionIndex+offset:] / dom400Len)
-    #     if dom1600 is not None:
-    #         axs[0].loglog( times[transitionIndex+offset:len(dom1600)] - times[transitionIndex], dom1600[transitionIndex+offset:] / dom1600Len )
-    #     if dom3600 is not None:
-    #         axs[0].loglog( times[transitionIndex+offset:len(dom3600)] - times[transitionIndex], dom3600[transitionIndex+offset:] / dom3600Len )
+        if dom25 is not None:
+            axs[0].loglog( times[transitionIndex+offset:]  - times[transitionIndex], 0.3*times[transitionIndex+offset:]**(2/3), color='black' )
+            axs[0].loglog( times[transitionIndex+offset:len(dom25)] - times[transitionIndex], dom25[transitionIndex+offset:] / dom25Len ) # Need to divide by the number of runs
+        if dom400 is not None:
+            axs[0].loglog( times[transitionIndex+offset:len(dom400)] - times[transitionIndex], dom400[transitionIndex+offset:] / dom400Len)
+        if dom1600 is not None:
+            axs[0].loglog( times[transitionIndex+offset:len(dom1600)] - times[transitionIndex], dom1600[transitionIndex+offset:] / dom1600Len )
+        if dom3600 is not None:
+            axs[0].loglog( times[transitionIndex+offset:len(dom3600)] - times[transitionIndex], dom3600[transitionIndex+offset:] / dom3600Len )
 
             
 
 
-    # axs[0].legend([r'$(t-\tau_Q)^{2/3}$', r'$\tau_Q=25$', r'$\tau_Q=400$',r'$\tau_Q=1600$',r'$\tau_Q=3600$'])   
+    axs[0].legend([r'$(t-\tau_Q-\hat t)^{2/3}$', r'$\tau_Q=25$', r'$\tau_Q=400$',r'$\tau_Q=1600$',r'$\tau_Q=3600$'])   
+    axs[1].legend([r'$(t-\tau_Q-\hat t)^{2/3}$', r'$\tau_Q=25$', r'$\tau_Q=400$',r'$\tau_Q=1600$',r'$\tau_Q=3600$'])   
     # axs[1].legend( [r'$(t-\tau_Q)^{-4/3}$'] + legends )
-    # axs[0].yaxis.set_minor_formatter(ScalarFormatter())
+    axs[0].yaxis.set_minor_formatter(ScalarFormatter())
+    axs[1].yaxis.set_minor_formatter(FuncFormatter(sparse_minor))
 
-    # axs[0].tick_params(axis='y', which='minor', labelsize=13)
-    # axs[0].tick_params(axis='x', which='major', labelsize=13)
-    # axs[1].tick_params(axis='y', which='major', labelsize=13)
-    # axs[1].tick_params(axis='x', which='major', labelsize=13)
+    axs[0].tick_params(axis='y', which='minor', labelsize=13)
+    axs[0].tick_params(axis='x', which='major', labelsize=13)
+    axs[1].tick_params(axis='y', which='major', labelsize=13)
+    axs[1].tick_params(axis='x', which='major', labelsize=13)
+    axs[1].tick_params(axis='y', which='minor', labelsize=13)
 
-    # labels = ['a)','b)']
-    # for index, ax in enumerate(axs.flat):
-    #     ax.annotate(labels[index], xy=(0, 1), xytext=(-20, 10), 
-    #             xycoords='axes fraction', textcoords='offset points',
-    #             fontsize=12, fontweight='bold', ha='left', va='bottom')
-    # plt.tight_layout()
-    # fig.subplots_adjust(bottom=0.1, left=0.15)
-    # fig.text(0.5, 0.04, r'$t-\tau_Q-\hat{t}$', ha='center', fontsize=15)
-    # fig.text(0.04, 0.75, r'$L(t)$', va='center', rotation='vertical', fontsize=15)
-    # fig.text(0.04, 0.25, r'$\rho$', va='center', rotation='vertical', fontsize=15)
+    labels = ['a)','b)']
+    for index, ax in enumerate(axs.flat):
+        ax.annotate(labels[index], xy=(0, 1), xytext=(-20, 10), 
+                xycoords='axes fraction', textcoords='offset points',
+                fontsize=12, fontweight='bold', ha='left', va='bottom')
+    plt.tight_layout()
+    fig.subplots_adjust(bottom=0.1, left=0.15)
+    fig.text(0.5, 0.04, r'$t-\tau_Q-\hat{t}$', ha='center', fontsize=15)
+    fig.text(0.04, 0.75, r'$L(t)$', va='center', rotation='vertical', fontsize=15)
+    fig.text(0.04, 0.25, r'$\hat{L}(t)$', va='center', rotation='vertical', fontsize=15)
     # plt.show()
-    # # plt.savefig( f'./paperCharts/coarsening.png' )
-    # plt.cla()
+    plt.savefig( f'./paperCharts/coarsening.png' )
+    plt.cla()
 
 
             #     lengths = []
@@ -462,24 +475,24 @@ if __name__ == '__main__':
     # plt.cla()
 
 
-    fig, ax = plt.subplots()
+    # fig, ax = plt.subplots()
     
-    legend = []
-    # ax.plot( radii, correlationAfterTransition )
+    # legend = []
+    # # ax.plot( radii, correlationAfterTransition )
   
  
-    for index, structure in enumerate( structureFactors ):
-        ax.loglog( k_vals * firstZeros[index], structure/firstZeros[index]**2 )
+    # for index, structure in enumerate( structureFactors ):
+    #     ax.loglog( k_vals * firstZeros[index], structure/firstZeros[index]**2 )
 
-    # structure = np.fft.fft( correlationAfterTransition ).real
-    ax.loglog( np.linspace(2,10) , 10*np.linspace(2,10)**(-3), color='k')
-    # ax.plot( np.fft.fftshift(k), np.fft.fftshift(structure) )
-    plt.xlim(left=2,right=20)
-    plt.ylim(bottom=10**-3)
-    plt.xlabel('kL',fontsize=15)
-    plt.ylabel(r'$S/L^2$',fontsize=15)
-    ax.tick_params(axis='y', which='both', labelsize=13)
-    ax.tick_params(axis='x', which='both', labelsize=13)
+    # # structure = np.fft.fft( correlationAfterTransition ).real
+    # ax.loglog( np.linspace(2,10) , 10*np.linspace(2,10)**(-3), color='k')
+    # # ax.plot( np.fft.fftshift(k), np.fft.fftshift(structure) )
+    # plt.xlim(left=2,right=20)
+    # plt.ylim(bottom=10**-3)
+    # plt.xlabel('kL',fontsize=15)
+    # plt.ylabel(r'$S/L^2$',fontsize=15)
+    # ax.tick_params(axis='y', which='both', labelsize=13)
+    # ax.tick_params(axis='x', which='both', labelsize=13)
 
     # yPos = 0.4
     # xRight = 20   
@@ -512,8 +525,8 @@ if __name__ == '__main__':
     # plt.xlabel(r'$R/L(t)$')
     # plt.ylabel('Correlation')
     # plt.savefig('./paperCharts/correlatorAfterTransition.png')
-    plt.show()
-    plt.cla()
+    # plt.show()
+    # plt.cla()
 
 
 

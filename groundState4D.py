@@ -10,6 +10,7 @@ from pygpe.shared.wavefunction import _Wavefunction
 import matplotlib.pyplot as plt
 import scipy.linalg as scl
 import animation as ani
+from scipy.linalg import expm
 
 
 class SpinOneWavefunction4D(_Wavefunction):
@@ -173,8 +174,6 @@ def step_wavefunction(wfn: SpinOneWavefunction4D, params: dict) -> None:
     _interaction_step(wfn, params)
     wfn.fft()
     _kinetic_zeeman_step(wfn, params)
-    if isinstance(params["dt"], complex):
-        _renormalise_wavefunction(wfn)
 
 def _kinetic_zeeman_step(wfn:SpinOneWavefunction4D, params:dict) -> None:
     wfn.up_A_component *= cp.exp(-0.25 * 1j * params["dt"] * wfn.grid.wave_number)
@@ -189,19 +188,21 @@ def _interaction_step( wfn:SpinOneWavefunction4D, params:dict ) -> None:
     scalar = params['dt'] * -1j * params["c2"]
     density = _calculate_density( wfn )
     shape = wfn.grid.shape  
-    if isinstance( params['dt'], complex ):
-        spin_A_plus,spin_A_minus,spin_F_A,spin_B_plus,spin_B_minus,spin_F_B = wfn.calculate_spins()
     
-        matrix = cp.moveaxis(cp.array([[spin_F_A, spin_B_minus, spin_A_minus, cp.zeros(shape)],[spin_B_plus, spin_F_B, cp.zeros(shape), spin_A_minus],
+
+    # evolvedDiagonal = cp.exp( scalar * wfn.eigenvalues )
+    # exponentiatedDiagonal = cp.zeros( (*shape, 4, 4 ), dtype='complex128' )
+    # for i in range(4):
+    #     exponentiatedDiagonal[:,:,i,i] = evolvedDiagonal[:,:,i]
+    # exponentiatedMatrix = cp.moveaxis( cp.matmul( wfn.eigenvectors, cp.matmul( exponentiatedDiagonal, wfn.eigenvectorsInverse ) ),[-2,-1], [0,1] )
+
+    spin_A_plus,spin_A_minus,spin_F_A,spin_B_plus,spin_B_minus,spin_F_B = wfn.calculate_spins()
+    shape = wfn.grid.shape
+    
+    matrix = cp.moveaxis(cp.array([[spin_F_A, spin_B_minus, spin_A_minus, cp.zeros(shape)],[spin_B_plus, spin_F_B, cp.zeros(shape), spin_A_minus],
                        [spin_A_plus, cp.zeros(shape), -spin_F_B, spin_B_minus],[cp.zeros(shape), spin_A_plus, spin_B_plus, -spin_F_A]]), [0,1], [-2,-1] )
-        exponentiatedMatrix = cp.moveaxis( scl.expm( scalar * matrix ), [-2,-1], [0,1] )
     
-    else:
-        evolvedDiagonal = cp.exp( scalar * wfn.eigenvalues )
-        exponentiatedDiagonal = cp.zeros( (*shape, 4, 4 ), dtype='complex128' )
-        for i in range(4):
-            exponentiatedDiagonal[:,:,i,i] = evolvedDiagonal[:,:,i]
-        exponentiatedMatrix = cp.moveaxis( cp.matmul( wfn.eigenvectors, cp.matmul( exponentiatedDiagonal, wfn.eigenvectorsInverse ) ),[-2,-1], [0,1] )
+    exponentiatedMatrix = cp.moveaxis( expm(scalar * matrix), [-2,-1], [0,1] )
     
 
     temp_wfn_up_A = ( exponentiatedMatrix[0,0] * wfn.up_A_component + exponentiatedMatrix[0,1] * wfn.up_B_component 
@@ -231,43 +232,6 @@ def _calculate_density(wfn: SpinOneWavefunction4D) -> cp.ndarray:
         + cp.abs(wfn.down_A_component) ** 2
         + cp.abs(wfn.down_B_component) ** 2
     )
-
-
-def _renormalise_wavefunction(wfn: SpinOneWavefunction4D) -> None:
-    """Re-normalises the wavefunction to the correct atom number.
-
-    :param wfn: The wavefunction of the system.
-    """
-    wfn.ifft()
-    correct_atom_num = wfn.atom_num_up_A + wfn.atom_num_up_B + wfn.atom_num_down_A + wfn.atom_num_down_B
-    current_atom_num = _calculate_atom_num(wfn)
-    wfn.up_A_component *= cp.sqrt(correct_atom_num / current_atom_num)
-    wfn.up_B_component *= cp.sqrt(correct_atom_num / current_atom_num)
-    wfn.down_A_component *= cp.sqrt(correct_atom_num / current_atom_num)
-    wfn.down_B_component *= cp.sqrt(correct_atom_num / current_atom_num)
-    wfn.fft()
-
-
-def _calculate_atom_num(wfn: SpinOneWavefunction4D) -> float:
-    """Calculates the total atom number of the system.
-
-    :param wfn: The wavefunction of the system.
-    :return: The total atom number.
-    """
-    atom_num_up_A = wfn.grid.grid_spacing_product * cp.sum(
-        cp.abs(wfn.up_A_component) ** 2
-    )
-    atom_num_up_B = wfn.grid.grid_spacing_product * cp.sum(
-        cp.abs(wfn.up_B_component) ** 2
-    )
-    atom_num_down_A = wfn.grid.grid_spacing_product * cp.sum(
-        cp.abs(wfn.down_A_component) ** 2
-    )
-    atom_num_down_B = wfn.grid.grid_spacing_product * cp.sum(
-        cp.abs(wfn.down_B_component) ** 2
-    )
-
-    return atom_num_up_A + atom_num_down_A + atom_num_up_B + atom_num_down_B
 
 
 def createWavefunction( grid:Grid, params:dict ) -> tuple[cp.ndarray, ...]:
@@ -395,7 +359,7 @@ if __name__ == '__main__':
         'c2' : -0.5,
         'n0' : 1, 
         'dt' : (1) * 1e-2, 
-        'nt' : 300_000,
+        'nt' : 300_00,
         't' : 0,
         'frameRate' : 1000 }
     
@@ -405,6 +369,7 @@ if __name__ == '__main__':
     
     
     psi = kelvinHelmholtzBoundary( grid, params, 10 )
+
     
     
     psi.add_noise(0.0, 1e-4)

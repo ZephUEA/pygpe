@@ -7,6 +7,14 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pygpe.shared.vortices as vort
 
+
+def sgn( x ):
+    if x < 0:
+        return -1
+    if x > 0:
+        return 1
+    return 0
+
 # np.seterr(all='raise')
 
 def getData( psi:gpe.SpinTwoWavefunction, params:dict, fileName:str, dataPath:str ) -> None:
@@ -29,6 +37,56 @@ def getData( psi:gpe.SpinTwoWavefunction, params:dict, fileName:str, dataPath:st
             params["t"] += params["dt"]  # Increment time count
     except FloatingPointError:
         print(f't={params['t']}, i={i}')
+
+
+def initialRelaxation( grid, params, psi, plotting = False ):
+    system = gpe.relaxation.SpinorBECGroundState2D( grid, params, psi )
+    percentages = params['nit']//100
+    energies = []
+    initials = (sum( [np.sum( abs(system.waveFunction[i])**2) for i in [-2,-1,0,1,2]] ) ,
+                sum( [np.sum( i * abs(system.waveFunction[i])**2) for i in [-2,-1,0,1,2]] )   )
+    
+    for i in range(params['nit']):
+        energies.append( energy(system.waveFunction, params) )
+        if i % percentages == 0 :
+            print(f'Imaginary Time: {i//percentages}% ')
+            
+        # Evolve wavefunction
+        system.fullStep()
+
+    finals = (sum( [np.sum( abs(system.waveFunction[i])**2) for i in [-2,-1,0,1,2]] ) ,
+                sum( [np.sum( i * abs(system.waveFunction[i])**2) for i in [-2,-1,0,1,2]] )   )
+    print( rf'$|\Delta N|= {abs(initials[0]-finals[0])} |\Delta M|={abs(initials[1]-finals[1] )}$' )
+
+    times = np.linspace(0, params['nit']*params['dit'], params['nit'])
+
+    if plotting:
+        plt.plot( times, energies )
+        plt.show()
+
+    return system.waveFunction
+
+def initialRelaxation3D(grid:gpe.Grid, params:dict, psi ):
+    system = gpe.relaxation.SpinorBECGroundState3D( grid, params, psi )
+    percentages = int(params['nt']/100)
+    initials = (sum( [np.sum( abs(system.waveFunction[i])**2) for i in [-2,-1,0,1,2]] ) ,
+                sum( [np.sum( i * abs(system.waveFunction[i])**2) for i in [-2,-1,0,1,2]] )   )
+    
+    for i in range(params["nt"]):
+        if i % percentages == 0 :
+            print(f'{i//percentages}% ')
+
+        # Evolve wavefunction
+        system.fullStep()
+
+        params["t"] += params["dt"]  # Increment time count
+
+    finals = (sum( [np.sum( abs(system.waveFunction[i])**2) for i in [-2,-1,0,1,2]] ) ,
+                sum( [np.sum( i * abs(system.waveFunction[i])**2) for i in [-2,-1,0,1,2]] )   )
+    print( rf'$|\Delta N|= {abs(initials[0]-finals[0])} |\Delta M|={abs(initials[1]-finals[1] )}$' )
+
+    return system.waveFunction
+
 
 def sphericalToCartesian( r, theta, phi ):
     x = r * np.sin(theta)*np.cos(phi)
@@ -137,6 +195,23 @@ def knotVortexPair( grid, coord1, coord2 ):
     # psi.apply_phase(phase,'plus2')
     return psi
 
+def circularInfinitePotential( grid, radius, magnitude ):
+    x = grid.x_mesh
+    y = grid.y_mesh
+    r = np.sqrt(abs(x)**2 + abs(y)**2)
+
+    trap = np.zeros(r.shape)
+    trap[abs(r)>radius] = magnitude
+    return trap
+
+def sphericalInfinitePotential( grid, radius, magnitude ):
+    x = grid.x_mesh
+    y = grid.y_mesh
+    z = grid.z_mesh
+    r = np.sqrt( abs(x)**2 + abs(y)**2 + abs(z)**2 )
+    trap = np.zeros( r.shape )
+    trap[abs(r)>radius] = magnitude
+    return trap
 def harmonicTrap( grid, params, freq=1 ):
     y2 = abs(grid.y_mesh)**2
     x2 = abs(grid.x_mesh)**2
@@ -145,85 +220,419 @@ def harmonicTrap( grid, params, freq=1 ):
     spinorComponent = np.exp( -newFreq*(x2 + y2 )/2)
     return trap, spinorComponent
 
+def singleSkyrmion(grid, coord=(0,0), radius=5, offset:int=0, charge:int=1):
+    r = np.sqrt( (grid.x_mesh-coord[0])**2 + (grid.y_mesh-coord[1])**2 )
+    beta = np.pi * ( np.tanh( r/radius ))
 
-def main( recalculate:bool=False ):
+    plus2Comp = np.cos(beta/2)**4
+    plus1Comp =  2 * np.cos(beta/2)**3 * np.sin(beta/2)  
+    zeroComp =  np.sqrt(6) * np.cos(beta/2)**2 * np.sin(beta/2)**2
+    minus1Comp = 2 * np.cos(beta/2) * np.sin(beta/2)**3 
+    minus2Comp = np.sin(beta/2)**4
+
+    psi = gpe.SpinTwoWavefunction(grid)
+    psi.set_wavefunction(plus2Comp,plus1Comp,zeroComp,minus1Comp,minus2Comp)
+    phase = vort._calculate_vortex_contribution(grid, coord[0],coord[1],1)
+    phaseTotal = charge * phase 
+    psi.apply_phase( phaseTotal,['plus1','zero','minus1','minus2'] )
+    psi.apply_phase( phaseTotal, ['zero','minus1','minus2'] )
+    psi.apply_phase( phaseTotal, ['minus1','minus2'] )
+    psi.apply_phase( phaseTotal, ['minus2'] )
+    psi.apply_phase( phaseTotal * offset, 'all' )
+
+    return psi
 
 
+def skyrmionInitial( grid, coord1, coord2, radius, winding=1, ratio=1 ):
+    
+    r1 = np.sqrt( (grid.x_mesh-coord1[0])**2 + (grid.y_mesh-coord1[1])**2 )
+    r2 = np.sqrt( (grid.x_mesh-coord2[0])**2 + (grid.y_mesh-coord2[1])**2 )
+    beta1 = np.pi * (np.tanh( r1/(radius*ratio) ))
+    beta2 = np.pi * (np.tanh( r2/radius ))
+
+    plus2Comp = np.cos(beta1/2)**4 +  np.cos(beta2/2)**4
+    plus1Comp =  2 * np.cos(beta1/2)**3 * np.sin(beta1/2)  + 2 * np.cos(beta2/2)**3 * np.sin(beta2/2)  
+    zeroComp =  np.sqrt(6) * np.cos(beta1/2)**2 * np.sin(beta1/2)**2 + np.sqrt(6) * np.cos(beta2/2)**2 * np.sin(beta2/2)**2
+    minus1Comp = 2 * np.cos(beta1/2) * np.sin(beta1/2)**3  + 2 * np.cos(beta2/2) * np.sin(beta2/2)**3 
+    minus2Comp = np.sin(beta1/2)**4 *  np.sin(beta2/2)**4 
+
+    norm = np.sqrt( abs(plus2Comp)**2 + abs(plus1Comp)**2 + abs(zeroComp) **2 + abs(minus1Comp)**2 + abs(minus2Comp)**2 )
+
+    plus2Comp /= norm
+    plus1Comp /= norm
+    zeroComp /= norm
+    minus1Comp /= norm
+    minus2Comp /= norm
+
+    psi = gpe.SpinTwoWavefunction(grid)
+    psi.set_wavefunction(plus2Comp,plus1Comp,zeroComp,minus1Comp,minus2Comp)
+    phase1 = vort._calculate_vortex_contribution(grid, coord1[0],coord1[1],1)
+    phase2 = vort._calculate_vortex_contribution(grid, coord2[0],coord2[1], sgn(winding) ) 
+    phaseTotal = phase1 + phase2
+    # phaseTotal = removePhaseDiscontinuity( phaseTotal )
+    psi.apply_phase( phaseTotal, ['plus1','zero','minus1','minus2'] )
+    psi.apply_phase( phaseTotal, ['zero','minus1','minus2'] )
+    psi.apply_phase( phaseTotal, ['minus1','minus2'] )
+    psi.apply_phase( phaseTotal, ['minus2'] )
+    return psi
+
+def skyrmion3D( grid, coord=(0,0), radius=5, charge:int=1 ):
+    r = np.sqrt( (grid.x_mesh-coord[0])**2 + (grid.y_mesh-coord[1])**2 )
+    beta = np.pi * ( np.tanh( r/radius ))
+
+    plus2Comp = np.cos(beta/2)**4
+    plus1Comp =  2 * np.cos(beta/2)**3 * np.sin(beta/2)  
+    zeroComp =  np.sqrt(6) * np.cos(beta/2)**2 * np.sin(beta/2)**2
+    minus1Comp = 2 * np.cos(beta/2) * np.sin(beta/2)**3 
+    minus2Comp = np.sin(beta/2)**4
+
+    psi = gpe.SpinTwoWavefunction(grid)
+    psi.set_wavefunction(plus2Comp,plus1Comp,zeroComp,minus1Comp,minus2Comp)
+    phase = vort._calculate_vortex_contribution(grid, coord[0],coord[1],1)
+    phaseTotal = charge * phase 
+    psi.apply_phase( phaseTotal, ['plus1','zero','minus1','minus2'] )
+    psi.apply_phase( phaseTotal, ['zero','minus1','minus2'] )
+    psi.apply_phase( phaseTotal, ['minus1','minus2'] )
+    psi.apply_phase( phaseTotal, ['minus2'] )
+
+    return psi
+
+def energy( psi, scalars ):
+    psiPlus2 = psi[2]
+    psiPlus1 = psi[1]
+    psiZero = psi[0]
+    psiMinus1 = psi[-1]
+    psiMinus2 = psi[-2]
+
+    gradPlus2X, gradPlus2Y = np.gradient( psiPlus2, scalars['dx'], scalars['dy'] )
+    gradPlus1X, gradPlus1Y = np.gradient( psiPlus1, scalars['dx'], scalars['dy'] )
+    gradZeroX, gradZeroY = np.gradient( psiZero, scalars['dx'], scalars['dy'] )
+    gradMinus1X, gradMinus1Y = np.gradient( psiMinus1, scalars['dx'], scalars['dy'] )
+    gradMinus2X, gradMinus2Y = np.gradient( psiMinus2, scalars['dx'], scalars['dy'] )
+
+    gradEnergy = np.sum( np.conj( gradPlus2X ) * gradPlus2X + np.conj(gradPlus2Y) * gradPlus2Y + 
+                            np.conj( gradPlus1X ) * gradPlus1X + np.conj(gradPlus1Y) * gradPlus1Y + 
+                            np.conj( gradZeroX ) * gradZeroX + np.conj(gradZeroY) * gradZeroY + 
+                            np.conj( gradMinus1X ) * gradMinus1X + np.conj(gradMinus1Y) * gradMinus1Y +
+                            np.conj( gradMinus2X ) * gradMinus2X + np.conj(gradMinus2Y) * gradMinus2Y )
+    
+    densEnergy = np.sum( ( abs(psiPlus2)**2 + abs(psiPlus1)**2 + abs(psiZero)**2 + abs(psiMinus1)**2 + abs(psiMinus2)**2 ) ** 2 )
+
+    magXEnergy = ( np.conj(psiPlus2)*psiPlus1 + np.conj(psiPlus1)*psiPlus2 + np.conj(psiMinus2)*psiMinus1 + np.conj(psiMinus1)*psiMinus2 +
+                    np.sqrt(3) * (np.conj(psiZero)*(psiPlus1 + psiMinus1) + np.conj(psiPlus1 + psiMinus1)*psiZero) /2 )
+    
+    magYenergy = 1j * ( -np.conj(psiPlus2)*psiPlus1 + np.conj(psiPlus1)*psiPlus2 + np.conj(psiMinus2)*psiMinus1 - np.conj(psiMinus1)*psiMinus2 +
+                    np.sqrt(3) * (np.conj(psiZero)*(psiPlus1 - psiMinus1) + np.conj(-psiPlus1 + psiMinus1)*psiZero) /2 )
+    
+    magZEnergy = 2*( abs(psiPlus2)**2 - abs(psiMinus2)**2 ) + abs(psiPlus1)**2 - abs(psiMinus1)**2
+
+    magEnergy = np.sum( abs(magXEnergy) ** 2 + abs(magYenergy) ** 2 + abs(magZEnergy) ** 2 )
+
+    singletEnergy = np.sum( abs( 2 * psiPlus2 * psiMinus2 -2*psiPlus1*psiMinus1 + psiZero**2)**2 )/5
+
+    return (gradEnergy + scalars['c0'] * densEnergy + scalars['c2'] * magEnergy  + scalars['c4'] * singletEnergy).real
+
+
+def createFilmFromFile3D(filePath, filmName, frames_dir, filmType='MAG', cut=None ):
+    file = h5py.File( filePath, 'r')
+    psi = file['wavefunction']
+    scalars = hdf5ReadScalars( file )
+
+    psiP2 = psi['psi_plus2'][()]
+    psiP1 = psi['psi_plus1'][()]
+    psi0 = psi['psi_zero'][()]
+    psiM1 = psi['psi_minus1'][()]
+    psiM2 = psi['psi_minus2'][()]
+
+    if not cut:
+        cut = psiP2.shape[-1]//2
+
+    xs = np.arange( -scalars['nx']//2, scalars['nx']//2 ) * scalars['dx']   
+    ys = np.arange( -scalars['ny']//2, scalars['ny']//2 ) * scalars['dy']   
+    xMesh, yMesh = np.meshgrid( xs, ys, indexing='ij' )
+
+    os.makedirs(frames_dir, exist_ok=True)
+    for frame in range( psi0.shape[0] ):
+        frame_path = f"{frames_dir}/frame_{frame:04d}.png"
+        
+        match filmType:
+            case 'MAG':
+                fig, ax = plt.subplots( figsize=(6,6))
+                mag = ax.pcolormesh(
+                (xMesh),
+                (yMesh),
+                ( 2*(abs(psiP2[frame,:,:,cut])**2-abs(psiM2[frame,:,:,cut])**2) + abs(psiP1[frame,:,:,cut])**2 - abs(psiM1[frame,:,:,cut])**2 ),
+                vmin=-2, vmax=2 )
+                ax.set_aspect('equal')
+                fig.colorbar( mag )
+            case 'A00':
+                fig, ax = plt.subplots( figsize=(6,6))
+                singlet = ax.pcolormesh(
+                (xMesh),
+                (yMesh),
+                abs( 2*psiP2[frame,:,:,cut]*psiM2[frame,:,:,cut] - 2*psiP1[frame,:,:,cut]*psiM1[frame,:,:,cut] + psi0[frame,:,:,cut]**2 )**2 / 5,
+                vmin=0, vmax=0.2 )
+                ax.set_aspect('equal')
+                fig.colorbar( singlet )
+            case 'A30':
+                fig, ax = plt.subplots( figsize=(6,6))
+                triplet = ax.pcolormesh(
+                (xMesh),
+                (yMesh),
+                abs(3 * np.sqrt(3/2)* (psiP1[frame,:,:,cut]**2 * psiM2[frame,:,:,cut] + psiP2[frame,:,:,cut] * psiM1[frame,:,:,cut]**2 ) + psi0[frame,:,:,cut]
+                * (psi0[frame,:,:,cut]**2 - 3 * psiP1[frame,:,:,cut] * psiM1[frame,:,:,cut] - 6 * psiP2[frame,:,:,cut] * psiM2[frame,:,:,cut] ))**2,
+                vmin=0, vmax=2 )
+                ax.set_aspect('equal')
+                fig.colorbar( triplet )
+            case 'ABSMAG':
+                fig, ax = plt.subplots( figsize=(6,6))
+                magZ = 2*(abs(psiP2[frame,:,:,cut])**2-abs(psiM2[frame,:,:,cut])**2) + abs(psiP1[frame,:,:,cut])**2 - abs(psiM1[frame,:,:,cut])**2
+                magPlus = (2 * (np.conj(psiP2)*psiP1 + np.conj(psiM1)*psiM2) + np.sqrt(6)*(np.conj(psiP1)*psi0 + np.conj(psi0)*psiM1))[frame,:,:,cut]
+                mag = ax.pcolormesh(
+                (xMesh),
+                (yMesh),
+                np.sqrt( abs(magZ)**2 + abs( magPlus * np.conj(magPlus) )),
+                vmin=0, vmax=2 )
+                ax.set_aspect('equal')
+                fig.colorbar( mag )
+            case 'ALL':
+                fig, axs = plt.subplots(ncols=2, nrows=2, figsize=(12,12))
+                mag = axs[0][0].pcolormesh(
+                (xMesh),
+                (yMesh),
+                ( 2*(abs(psiP2[frame,:,:,cut])**2-abs(psiM2[frame,:,:,cut])**2) + abs(psiP1[frame,:,:,cut])**2 - abs(psiM1[frame,:,:,cut])**2 ),
+                vmin=-2, vmax=2 )
+                axs[0][0].set_aspect('equal')
+                axs[0][0].set_title(r'$M_z$')
+                fig.colorbar( mag )
+
+                singlet = axs[1][0].pcolormesh(
+                (xMesh),
+                (yMesh),
+                abs( 2*psiP2[frame,:,:,cut]*psiM2[frame,:,:,cut] - 2*psiP1[frame,:,:,cut]*psiM1[frame,:,:,cut] + psi0[frame,:,:,cut]**2 )**2 / 5,
+                vmin=0, vmax=0.2 )
+                axs[1][0].set_aspect('equal')
+                axs[1][0].set_title(r'$|A_{00}|^2$')
+                fig.colorbar( singlet )
+
+
+                triplet = axs[1][1].pcolormesh(
+                (xMesh),
+                (yMesh),
+                abs(3 * np.sqrt(3/2)* (psiP1[frame,:,:,cut]**2 * psiM2[frame,:,:,cut] + psiP2[frame,:,:,cut] * psiM1[frame,:,:,cut]**2 ) + psi0[frame,:,:,cut]
+                * (psi0[frame,:,:,cut]**2 - 3 * psiP1[frame,:,:,cut] * psiM1[frame,:,:,cut] - 6 * psiP2[frame,:,:,cut] * psiM2[frame,:,:,cut] ))**2,
+                vmin=0, vmax=2 )
+                axs[1][1].set_aspect('equal')
+                axs[1][1].set_title(r'$|A_{30}|^2$')
+                fig.colorbar( triplet )
+
+                magZ = 2*(abs(psiP2[frame,:,:,cut])**2-abs(psiM2[frame,:,:,cut])**2) + abs(psiP1[frame,:,:,cut])**2 - abs(psiM1[frame,:,:,cut])**2
+                magPlus = (2 * (np.conj(psiP2)*psiP1 + np.conj(psiM1)*psiM2) + np.sqrt(6)*(np.conj(psiP1)*psi0 + np.conj(psi0)*psiM1))[frame,:,:,cut]
+                magtot = axs[0][1].pcolormesh(
+                (xMesh),
+                (yMesh),
+                np.sqrt( abs(magZ)**2 + abs( magPlus * np.conj(magPlus) )),
+                vmin=0, vmax=2 )
+                axs[0][1].set_aspect('equal')
+                axs[0][1].set_title(r'$|M|$')
+                fig.colorbar( magtot )
+            case 'ALL_COMP':
+                fig, axs = plt.subplots(ncols=5, nrows=1, figsize=(30,6))
+                plus2 = axs[0].pcolormesh(
+                (xMesh),
+                (yMesh),
+                ( abs(psiP2[frame,:,:,cut])**2 ),
+                vmin=0, vmax=1 )
+                axs[0].set_aspect('equal')
+                fig.colorbar( plus2 )
+                plus1 = axs[1].pcolormesh(
+                (xMesh),
+                (yMesh),
+                ( abs(psiP1[frame,:,:,cut])**2 ),
+                vmin=0, vmax=1 )
+                axs[1].set_aspect('equal')
+                fig.colorbar( plus1 )
+                zero = axs[2].pcolormesh(
+                (xMesh),
+                (yMesh),
+                ( abs(psi0[frame,:,:,cut])**2 ),
+                vmin=0, vmax=1 )
+                axs[2].set_aspect('equal')
+                fig.colorbar( zero )
+                minus1 = axs[3].pcolormesh(
+                (xMesh),
+                (yMesh),
+                ( abs(psiM1[frame,:,:,cut])**2 ),
+                vmin=0, vmax=1 )
+                axs[3].set_aspect('equal')
+                fig.colorbar( minus1 )
+                minus2 = axs[4].pcolormesh(
+                (xMesh),
+                (yMesh),
+                ( abs(psiM2[frame,:,:,cut])**2 ),
+                vmin=0, vmax=1 )
+                axs[4].set_aspect('equal')
+                fig.colorbar( minus2 )
+
+
+        plt.savefig(frame_path)
+
+        plt.close()
+    
+    ani.movieFromFrames( filmName, frames_dir )
+
+
+def main( fileName, recalculate:bool=False, dimension=2 ):
+
+    targetDirectory = "dataSpin2"
+    filePath = './dataSpin2/' + fileName
+
+    if os.path.exists( filePath ) and not recalculate:
+        return
+    
+    power2 = 8
     # Generate grid object
-    points = (128,128)
+    points = (2**power2, 2**power2)
     grid_spacings = (0.5,0.5)
     grid = gpe.Grid(points, grid_spacings)
+    trapRadii = ( 2**(power2-2) - 2**(power2-5) ) * grid_spacings[0]*2
+
+    # trap = infinitePotential( grid, 2**(power2-1) - 2 * (power2-5), 2**(power2-1) - 2 * (power2-5) )
+    circularTrap = circularInfinitePotential( grid, trapRadii, 100 )
     
     # Condensate parameters
     params = {
         "c0": 20,
-        "c2": 4,
-        "c4": -4,
+        "c2": -0.5,
+        'c4': 1,
         "p": 0,
-        "q": -0.2,
-        "trap": 0,
+        "q": 0,
+        "trap": circularTrap,
         "n0": 1,
+        'qSpace': 0,
         # Time params
-        "dt": (3) * 1e-4,
+        "dt": (1) * 1e-2,
         "nt": 100_000,
         "t": 0,
         "frameRate": 1000,
+        # Imag Time Params
+        'dit': 1e-2,
+        'nit': 5000, # 2000 for a good convergence in spin-2
+        'dx':0.5,
+        'dy':0.5
     }
 
-    # trap, spinor = harmonicTrap( grid, params )
-
-    # params['trap'] = trap
-    # Generate wavefunction object, set initial state and add noise
-    psi = gpe.SpinTwoWavefunction(grid)
-
-    # Want to set two vorticies up in say FM2 phase
+    power3D = 6
+    points3D = (2**power3D,2**power3D,2**power3D)
+    gridSpacing3D = (0.5,0.5,0.5)
+    grid3D = gpe.Grid( points3D, gridSpacing3D )
+    sphericalTrap = sphericalInfinitePotential( grid3D, 10, 100 )
 
 
-    # psi = knotVortexPair( grid, (-2,0),(2,0))
-    # psi.set_wavefunction(1/np.sqrt(2),0,0,0,1/np.sqrt(2))
-    psi.set_wavefunction(0,1/np.sqrt(2),0,1/np.sqrt(2),0)
-    psi.add_noise("all", 0.0, 1e-4)
+    params3D ={
+        "c0": 20,
+        "c2": -0.5,
+        'c4': 1,
+        "p": 0,
+        "q": 0,
+        "trap": sphericalTrap,
+        "n0": 1,
+        'qSpace': 0,
+        # Time params
+        "dt": (1) * 1e-2,
+        "nt": 100_000,
+        "t": 0,
+        "frameRate": 1000,
+        # Imag Time Params
+        'dit': 1e-2,
+        'nit': 2000, # 2000 for a good convergence in spin-2
+        'dx':0.5,
+        'dy':0.5,
+        'dz':0.5
+    }
 
-    psi.fft()  # Ensures k-space wavefunction components are up-to-date before evolution
+
+    relax = True
+    
+    psi = skyrmionInitial( grid, (20,0), (-20,0), 4, winding=1, ratio=1 )
+    # psi = singleSkyrmion( grid, (0,0), 4 )
+    psi3D = skyrmion3D( grid3D, (0,0), 4 )
+
+    # psi.add_noise("all", 0.0, 1e-4)
+    psi.plus2_component[params['trap'] != 0] = 0 
+    psi.plus1_component[params['trap'] != 0] = 0 
+    psi.zero_component[params['trap'] != 0] = 0
+    psi.minus1_component[params['trap'] != 0] = 0
+    psi.minus2_component[params['trap'] != 0] = 0
+
+    psi3D.plus2_component[params3D['trap'] != 0] = 0 
+    psi3D.plus1_component[params3D['trap'] != 0] = 0 
+    psi3D.zero_component[params3D['trap'] != 0] = 0
+    psi3D.minus1_component[params3D['trap'] != 0] = 0
+    psi3D.minus2_component[params3D['trap'] != 0] = 0
+
+    if relax and dimension == 2:
+        relaxedSpinor = gpe.relaxationPrime.Spinor( psi.plus2_component,psi.plus1_component, psi.zero_component, psi.minus1_component, psi.minus2_component )
+        spinor = initialRelaxation( grid, params, relaxedSpinor, plotting=False )
+
+        psiRelaxed = gpe.SpinTwoWavefunction(grid)
+        psiRelaxed.set_wavefunction( spinor[2], spinor[1], spinor[0], spinor[-1], spinor[-2] )
+        psiRelaxed.add_noise( 'all', 0.0, 1e-4 )
+
+    elif relax and dimension == 3:
+        relaxedSpinor = gpe.relaxationPrime.Spinor( psi3D.plus2_component,psi3D.plus1_component, psi3D.zero_component, psi3D.minus1_component, psi3D.minus2_component )
+        spinor = initialRelaxation3D( grid3D, params3D, relaxedSpinor )
+
+        psiRelaxed3D = gpe.SpinTwoWavefunction(grid3D)
+        psiRelaxed3D.set_wavefunction( spinor[2], spinor[1], spinor[0], spinor[-1], spinor[-2] )
+        psiRelaxed3D.add_noise( 'all', 0.0, 1e-4 )
+
+    else:
+        psiRelaxed = psi
+        psiRelaxed3D = psi3D
+        # params['trap'] = circularInfinitePotential( grid, trapRadii, 1e10 )
+
+
+    
+    # psiRelaxed.plus2_component[params['trap'] != 0] = 0 
+    # psiRelaxed.plus1_component[params['trap'] != 0] = 0 
+    # psiRelaxed.zero_component[params['trap'] != 0] = 0
+    # psiRelaxed.minus1_component[params['trap'] != 0] = 0
+    # psiRelaxed.minus2_component[params['trap'] != 0] = 0
+
+    psiRelaxed.fft()  # Ensures k-space wavefunction components are up-to-date before evolution
+
     start_time = time.time()
 
-    
-    # targetDirectory = "../scratch"
-    # fileName = 'kzm_2d_t_'+ str(tau_q) +'.hdf5'
-    # filePath = f"./{targetDirectory}/" + fileName
-
-    targetDirectory = "dataSpin2"
-    fileName = 'cyclicStability.hdf5'
-    filePath = './dataSpin2/' + fileName
-
-    if not os.path.exists( filePath ) or recalculate:
-        getData( psi, params, fileName, targetDirectory )
-        print(f'Evolution of {params["nt"]} steps took {time.time() - start_time}!')
+    if dimension == 2:
+        getData( psiRelaxed, params, fileName, targetDirectory )
+    else:
+        getData( psiRelaxed3D, params3D, fileName, targetDirectory )
+    print(f'Evolution of {params["nt"]} steps took {time.time() - start_time}!')
 
 if __name__ == '__main__':
-    main(True)
+    dimension = 3
+    name = 'skyrmion3D'
+    fileName = '.hdf5'
+    path = './dataSpin2/' + fileName
 
-    file = h5py.File( './dataSpin2/cyclicStability.hdf5', 'r')
+    main( fileName, True, dimension )
+
+    file = h5py.File( path, 'r')
     waveFunc = file['wavefunction']
     scalars = hdf5ReadScalars( file )
-    initialGrid = np.array([
-            waveFunc['psi_plus2'][:,:,0],
-            waveFunc['psi_plus1'][:,:,0],
-            waveFunc['psi_zero'][:,:,0],
-            waveFunc['psi_minus1'][:,:,0],
-            waveFunc['psi_minus2'][:,:,0]
-        ])
-    print(f'Norm:{integragedDensity(initialGrid)}\nMAGZ:{integratedMagnetisation(initialGrid)}\nA20:{(integratedSpinSinglet(initialGrid))}\nA30:{(integragedSpinTriplet(initialGrid))}')
-    
-    finalGrid = np.array([
-            waveFunc['psi_plus2'][:,:,-1],
-            waveFunc['psi_plus1'][:,:,-1],
-            waveFunc['psi_zero'][:,:,-1],
-            waveFunc['psi_minus1'][:,:,-1],
-            waveFunc['psi_minus2'][:,:,-1]
-        ])
-    print(f'Norm:{integragedDensity(finalGrid)}\nMAGZ:{integratedMagnetisation(finalGrid)}\nA20:{(integratedSpinSinglet(finalGrid))}\nA30:{abs(integragedSpinTriplet(finalGrid))}')
-    
 
-    ani.createFrames( waveFunc, scalars, 'frames', 'A30', ['tau_q'], spin=2, gridSpacing=0.5 )
-    ani.movieFromFrames( 'trialRunMAG.mp4', 'frames' )
+    # totalEnergyPlot( waveFunc, scalars )
+
+    if dimension == 3:
+        createFilmFromFile3D(f'dataSpin2/{name}.hdf5', f'spin2GroundStates/{name}AllComp.mp4', 'frames', 'ALL_COMP')
+
+    # os.makedirs('frames', exist_ok=True)
+    # for frame in range(scalars["nt"]//scalars["frameRate"]):
+    #     ani.allComponentSpin2Frame( waveFunc, scalars, frame, 'frames' )
+    #     # ani.takeFrame( waveFunc, scalars, 'frames', frame, 'MAG_TRANS_ARG','')
+    #     pass
+
+    # ani.movieFromFrames( f'initialSkyrmeSpin2/{name}AllComp.mp4', 'frames' )
+
+    

@@ -80,6 +80,7 @@ class Spinor():
 
 
 class SpinorBECGroundState2D():
+    #TODO this isnt working for a skyrmion? the energy increases up to a plateau?
     def __init__(self, grid, params,  psi ):
         """
         Parameters:
@@ -94,6 +95,23 @@ class SpinorBECGroundState2D():
         self.dy:float                         = grid.grid_spacing_y
         self.dt:float                         = params['dit'] if 'dit' in params.keys() else params['dt']
         self.waveFunction:Spinor              = psi 
+
+        nx = self.grid.shape[0]
+        ny = self.grid.shape[1]
+
+        circulantRow               = np.zeros((nx*ny))
+        circulantRow[0]            = 1/self.dt + 1/(2*self.dx**2) + 1/(2*self.dy**2)
+
+        if self.intDebug:
+            circulantRow[0] =  1/self.dt
+        else:
+            circulantRow[1]            = -1/(4*self.dx**2)
+            circulantRow[nx]           = -1/(4*self.dy**2)
+            circulantRow[-1]           = -1/(4*self.dx**2) 
+            circulantRow[-nx]          = -1/(4*self.dy**2)
+
+        self.inversefft =  1 / np.conj( np.fft.fft( circulantRow ) )  #Contains all information of the inverse
+
         
 
 
@@ -102,23 +120,26 @@ class SpinorBECGroundState2D():
         self.waveFunction = self.projection(tempWfn)
     
     def nonlinearStep( self ):
+        #TODO this is not monotonic in the energy, so something is wrong here
         psi = self.waveFunction
-
         selfInteractionTerm = ( self.params['trap'] + self.params['c0']*psi.localNumber() ) 
 
         numericalStabTerm = Spinor(
-            self.params['c2']*(2*abs(psi[1])**2 + 2 * psi.localMag()) + 2/5 * self.params['c4']*(abs(psi[-2])**2) 
+            self.params['c2']*(2*abs(psi[1])**2 + 2 * psi.localMag()) 
+            + 2/5 * self.params['c4']*(abs(psi[-2])**2) 
             + 4 * self.params['q'],
 
             self.params['c2'] * ( 2* abs(psi[2])**2 + psi.localMag() + 3 * abs(psi[0])**2 ) 
-                + 2/5 * self.params['c4']*abs(psi[-1]) + self.params['q'],
+                + 2/5 * self.params['c4']*abs(psi[-1])**2 + self.params['q'],
 
-            3*self.params['c2']*(abs(psi[1])**2 + abs(psi[-1])**2) + self.params['c4']/5 * abs(psi[0])**2,
+            3*self.params['c2']*(abs(psi[1])**2 + abs(psi[-1])**2) 
+            + self.params['c4']/5 * abs(psi[0])**2,
 
             self.params['c2'] * ( 2* abs(psi[-2])**2 - psi.localMag() + 3 * abs(psi[0])**2 ) 
-                + 2/5 * self.params['c4']*abs(psi[1]) + self.params['q'],
+                + 2/5 * self.params['c4']*abs(psi[1])**2 + self.params['q'],
 
-            self.params['c2']*(2*abs(psi[-1])**2 - 2 * psi.localMag()) + 2/5 * self.params['c4']*(abs(psi[2])**2)
+            self.params['c2']*(2*abs(psi[-1])**2 - 2 * psi.localMag()) 
+            + 2/5 * self.params['c4']*(abs(psi[2])**2)
             + 4 * self.params['q']
         )
 
@@ -127,16 +148,16 @@ class SpinorBECGroundState2D():
             + self.params['c4']/5 * (psi[0]**2 - 2 * psi[1]*psi[-1])*np.conj(psi[-2]),
 
             self.params['c2'] * ( (psi.localMagPlus() - 2 * np.conj(psi[2])* psi[1] ) * psi[2] 
-                                 + (np.sqrt(6)/2 * psi.localMagMinus() - 3 * np.conj(psi[0])*psi[1]) * psi[0])
+                        + (np.sqrt(6)/2 * psi.localMagMinus() - 3 * np.conj(psi[0])*psi[1]) * psi[0])
             - self.params['c4']/5 * (2*psi[2]*psi[-2]+ psi[0]**2)*np.conj(psi[-1]),
 
             self.params['c2'] * ( (np.sqrt(6)/2 * psi.localMagPlus() - 3 * np.conj(psi[1]) * psi[0] )*psi[1] 
-                                 + (np.sqrt(6)/2 * psi.localMagMinus() - 3 * np.conj(psi[-1]) * psi[0] )*psi[-1])
+                        + (np.sqrt(6)/2 * psi.localMagMinus() - 3 * np.conj(psi[-1]) * psi[0] )*psi[-1])
 
             + self.params['c4'] * 2/5 * (psi[2]*psi[-2] - psi[1]*psi[-1]) * np.conj(psi[0]),
 
             self.params['c2'] * ( (psi.localMagMinus() - 2 * np.conj(psi[-2])* psi[-1] ) * psi[-2] 
-                                 + (np.sqrt(6)/2 * psi.localMagPlus() - 3 * np.conj(psi[0])*psi[-1]) * psi[0] )
+                        + (np.sqrt(6)/2 * psi.localMagPlus() - 3 * np.conj(psi[0])*psi[-1]) * psi[0] )
             - self.params['c4']/5 * (2*psi[2]*psi[-2]+ psi[0]**2)*np.conj(psi[1]),
 
             self.params['c2']* ( psi.localMagPlus() - 2 * np.conj(psi[-1])*psi[-2]  ) * psi[-1]
@@ -144,6 +165,8 @@ class SpinorBECGroundState2D():
         )
 
         # Set up linear algebra problem Ax = b
+
+
 
         constant = Spinor(*[psi[i]/self.dt - interactionTerm[i] for i in [2,1,0,-1,-2]])
 
@@ -178,12 +201,19 @@ class SpinorBECGroundState2D():
 
         tmpM2 = spsolve( matrixMinus2, constant[-2].flatten() ).reshape(self.grid.shape)
 
+        # tmpP2 = ( np.fft.ifft( np.fft.fft( constantPlus2.flatten() ) * self.inversefft ) ).reshape(self.grid.shape) 
+        # tmpP1 = ( np.fft.ifft( np.fft.fft( constantPlus1.flatten() ) * self.inversefft )).reshape(self.grid.shape)
+        # tmp0  = ( np.fft.ifft( np.fft.fft( constantZero.flatten() ) * self.inversefft )).reshape(self.grid.shape)
+        # tmpM1 = (np.fft.ifft( np.fft.fft( constantMinus1.flatten() ) * self.inversefft )).reshape(self.grid.shape)
+        # tmpM2 = ( np.fft.ifft( np.fft.fft( constantMinus2.flatten() ) * self.inversefft ) ).reshape(self.grid.shape)  
+
         return Spinor( tmpP2, tmpP1, tmp0, tmpM1, tmpM2 )
 
 
 
 
     def projection( self, psi ):
+        # This is only valid for M > 0, otherwise need to add a magNorm == -1 case
         mag = self.waveFunction.mag()
         num = self.waveFunction.number()
         magNorm = mag / num
@@ -209,7 +239,6 @@ class SpinorBECGroundState2D():
         roots = np.roots(polynomial)
         root = max( roots )
         
-        # OUR ISSUE IS HERE
         zeroProjector = np.sqrt(1/(sum([root**(i) * np.sum(abs(psi[i])**2)/num for i in [2,1,0,-1,-2]])))
 
         projectedSpinor = Spinor(

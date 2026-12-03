@@ -74,11 +74,8 @@ class Spinor():
     def __abs__(self):
         return np.sqrt( np.sum( abs( self[2] )**2 +  abs( self[1] )**2 + abs( self[0] )**2  + abs( self[-1] )**2 + abs( self[-2] )**2  ) )
 
-
-
     def number(self):
         return np.sum( abs( self[2] )**2 +  abs( self[1] )**2 + abs( self[0] )**2  + abs( self[-1] )**2 + abs( self[-2] )**2  )
-    
     
     def mag(self):
         return np.sum( 2 * ( abs( self[2] )**2 - abs( self[-2] )**2 ) +  abs( self[1] )**2 - abs( self[-1] )**2 )
@@ -119,7 +116,8 @@ class SpinorBECGroundState2D():
         self.dx:float                         = grid.grid_spacing_x
         self.dy:float                         = grid.grid_spacing_y
         self.dt:float                         = params['dit'] if 'dit' in params.keys() else params['dt']
-        self.waveFunctions: list[Spinor]      = [ psi ] # This will be the actual results over time
+        self.dimension                        = len(grid.shape)
+        self.waveFunction: Spinor             = psi
         self.trialWavefunctions: list[Spinor] = [] # This is a helper list
         self.tolerance: float                 = 1e-8
         
@@ -133,28 +131,40 @@ class SpinorBECGroundState2D():
         self.intDebug = False 
         self.gradDebug = False
 
+        self.nx = self.grid.shape[0]
+        self.ny = self.grid.shape[1]
+
+        self.buildBCCB()
+
+    def buildBCCB(self):
+        S = np.zeros(self.grid.shape)
+        S[0, 0] = 1/self.dt + 1/(2*self.dx**2) + 1/(2*self.dy**2)
+        S[1, 0] = S[-1, 0] = -1/(4*self.dx**2)
+        S[0, 1] = S[0, -1] = -1/(4*self.dy**2)
+        self.symbolFFT = np.fft.fft2(S) 
+
+    def applyBCCBStencil(self, waveFunc):
+        return np.fft.ifft2( np.fft.fft2(waveFunc)/self.symbolFFT )
 
     def fullStep( self ):
-        self.trialWavefunctions = [self.waveFunctions[-1]]
+        self.trialWavefunctions = [self.waveFunction]
         self.nonlinearStep()
         while abs( self.trialWavefunctions[-2] - self.trialWavefunctions[-1] ) > self.tolerance:
             self.nonlinearStep()
-            # self.verify_D_F()
-            # self.diagnose_offdiagonal()
 
-        self.waveFunctions.append( self.trialWavefunctions[-1] )
+        self.waveFunction = self.trialWavefunctions[-1] 
     
     def nonlinearStep( self ):
         # Crank-Nicolson iteration
-        psiPrevious = self.waveFunctions[-1]
+        psiPrevious = self.waveFunction
 
         mu, lam = self.computeChemicalPotentials()
         vector = self.nonLinearCalc( mu, lam )
         # Now add the gradient and time dependent terms to the vector
 
         spaceTimeVector = Spinor( *[((1/self.dt - 1/(2*self.dx**2) - 1/(2*self.dy**2) ) * psiPrevious[j] + 
-                         1/(4*self.dx**2) * ( rollWithZeros(psiPrevious[j], 1, axis=0 ) + rollWithZeros(psiPrevious[j], -1, axis=0 ) ) +  
-                         1/(4*self.dy**2) * ( rollWithZeros(psiPrevious[j], 1, axis=1 ) + rollWithZeros(psiPrevious[j], -1, axis=1 ) )
+                         1/(4*self.dx**2) * ( np.roll(psiPrevious[j], 1, axis=0 ) + np.roll(psiPrevious[j], -1, axis=0 ) ) +  
+                         1/(4*self.dy**2) * ( np.roll(psiPrevious[j], 1, axis=1 ) + np.roll(psiPrevious[j], -1, axis=1 ) )
                          ) for j in [2, 1, 0, -1, -2]] )
         
         if self.intDebug:
@@ -166,60 +176,74 @@ class SpinorBECGroundState2D():
         constantMinus1 = vector[-1] + spaceTimeVector[-1]
         constantMinus2 = vector[-2] + spaceTimeVector[-2]
 
-        nx = self.grid.shape[0]
-        ny = self.grid.shape[1]
-        shapeNum = nx * ny
-        nyDiag = [-1/(4*self.dy**2)]*nx*(ny-1)
-        nxDiag = ([-1/(4*self.dx**2)]*(nx-1) + [0]) * ny
+        # nx = self.grid.shape[0]
+        # ny = self.grid.shape[1]
+        # shapeNum = nx * ny
+        # nyDiag = [-1/(4*self.dy**2)]*nx*(ny-1)
+        # nxDiag = ([-1/(4*self.dx**2)]*(nx-1) + [0]) * ny
 
-        matrixPlus2 = diags( [ [self.alpha2 + 1/(self.dt) +1/(2*self.dx**2) + 1/(2*self.dy**2)]*shapeNum, nxDiag, nxDiag, nyDiag, nyDiag], 
-                             [0,1,-1,nx, -nx], shape = (shapeNum,shapeNum), format='csr' )
+        # matrixPlus2 = diags( [ [self.alpha2 + 1/(self.dt) +1/(2*self.dx**2) + 1/(2*self.dy**2)]*shapeNum, nxDiag, nxDiag, nyDiag, nyDiag], 
+        #                      [0,1,-1,nx, -nx], shape = (shapeNum,shapeNum), format='csr' )
         
-        if self.intDebug:
-            matrixPlus2 = diags([ [self.alpha1 + 1/(self.dt) ]*shapeNum, ], 
-                             [0], shape = (shapeNum,shapeNum), format='csr')
+        # if self.intDebug:
+        #     matrixPlus2 = diags([ [self.alpha1 + 1/(self.dt) ]*shapeNum, ], 
+        #                      [0], shape = (shapeNum,shapeNum), format='csr')
         
-        newPlus2 = spsolve( matrixPlus2, constantPlus2.flatten() ).reshape(self.grid.shape)
+        # newPlus2 = spsolve( matrixPlus2, constantPlus2.flatten() ).reshape(self.grid.shape)
 
-        matrixPlus1 = diags( [ [self.alpha1 + 1/(self.dt) +1/(2*self.dx**2) + 1/(2*self.dy**2)]*shapeNum, nxDiag, nxDiag, nyDiag, nyDiag], 
-                             [0,1,-1,nx, -nx], shape = (shapeNum,shapeNum), format='csr' )
+        # matrixPlus1 = diags( [ [self.alpha1 + 1/(self.dt) +1/(2*self.dx**2) + 1/(2*self.dy**2)]*shapeNum, nxDiag, nxDiag, nyDiag, nyDiag], 
+        #                      [0,1,-1,nx, -nx], shape = (shapeNum,shapeNum), format='csr' )
         
-        if self.intDebug:
-            matrixPlus1 = diags([ [self.alpha1 + 1/(self.dt) ]*shapeNum, ], 
-                             [0], shape = (shapeNum,shapeNum), format='csr')
+        # if self.intDebug:
+        #     matrixPlus1 = diags([ [self.alpha1 + 1/(self.dt) ]*shapeNum, ], 
+        #                      [0], shape = (shapeNum,shapeNum), format='csr')
         
-        newPlus1 = spsolve( matrixPlus1, constantPlus1.flatten() ).reshape(self.grid.shape)
+        # newPlus1 = spsolve( matrixPlus1, constantPlus1.flatten() ).reshape(self.grid.shape)
 
-        matrixZero = diags( [ [self.alpha0 + 1/(self.dt) +1/(2*self.dx**2) + 1/(2*self.dy**2)]*shapeNum, nxDiag, nxDiag, nyDiag, nyDiag], 
-                             [0,1,-1,nx, -nx], shape = (shapeNum,shapeNum), format='csr'  )
-        if self.intDebug:
-            matrixZero = diags([ [self.alpha1 + 1/(self.dt) ]*shapeNum, ], 
-                             [0], shape = (shapeNum,shapeNum), format='csr')
-        newZero = spsolve( matrixZero, constantZero.flatten() ).reshape(self.grid.shape)
+        # matrixZero = diags( [ [self.alpha0 + 1/(self.dt) +1/(2*self.dx**2) + 1/(2*self.dy**2)]*shapeNum, nxDiag, nxDiag, nyDiag, nyDiag], 
+        #                      [0,1,-1,nx, -nx], shape = (shapeNum,shapeNum), format='csr'  )
+        # if self.intDebug:
+        #     matrixZero = diags([ [self.alpha1 + 1/(self.dt) ]*shapeNum, ], 
+        #                      [0], shape = (shapeNum,shapeNum), format='csr')
+        # newZero = spsolve( matrixZero, constantZero.flatten() ).reshape(self.grid.shape)
 
-        matrixMinus1 = diags( [ [self.alpha_minus1 + 1/(self.dt) +1/(2*self.dx**2) + 1/(2*self.dy**2)]*shapeNum, nxDiag, nxDiag, nyDiag, nyDiag], 
-                             [0,1,-1,nx, -nx], shape = (shapeNum,shapeNum), format='csr'  )
+        # matrixMinus1 = diags( [ [self.alpha_minus1 + 1/(self.dt) +1/(2*self.dx**2) + 1/(2*self.dy**2)]*shapeNum, nxDiag, nxDiag, nyDiag, nyDiag], 
+        #                      [0,1,-1,nx, -nx], shape = (shapeNum,shapeNum), format='csr'  )
         
-        if self.intDebug:
-            matrixMinus1 = diags([ [self.alpha1 + 1/(self.dt) ]*shapeNum, ], 
-                             [0], shape = (shapeNum,shapeNum), format='csr')
+        # if self.intDebug:
+        #     matrixMinus1 = diags([ [self.alpha1 + 1/(self.dt) ]*shapeNum, ], 
+        #                      [0], shape = (shapeNum,shapeNum), format='csr')
         
-        newMinus1 = spsolve( matrixMinus1, constantMinus1.flatten() ).reshape(self.grid.shape)
+        # newMinus1 = spsolve( matrixMinus1, constantMinus1.flatten() ).reshape(self.grid.shape)
 
-        matrixMinus2 = diags( [ [self.alpha_minus2 + 1/(self.dt) +1/(2*self.dx**2) + 1/(2*self.dy**2)]*shapeNum, nxDiag, nxDiag, nyDiag, nyDiag], 
-                             [0,1,-1,nx, -nx], shape = (shapeNum,shapeNum), format='csr'  )
+        # matrixMinus2 = diags( [ [self.alpha_minus2 + 1/(self.dt) +1/(2*self.dx**2) + 1/(2*self.dy**2)]*shapeNum, nxDiag, nxDiag, nyDiag, nyDiag], 
+        #                      [0,1,-1,nx, -nx], shape = (shapeNum,shapeNum), format='csr'  )
         
-        if self.intDebug:
-            matrixMinus2 = diags([ [self.alpha1 + 1/(self.dt) ]*shapeNum, ], 
-                             [0], shape = (shapeNum,shapeNum), format='csr')
+        # if self.intDebug:
+        #     matrixMinus2 = diags([ [self.alpha1 + 1/(self.dt) ]*shapeNum, ], 
+        #                      [0], shape = (shapeNum,shapeNum), format='csr')
         
-        newMinus2 = spsolve( matrixMinus2, constantMinus2.flatten() ).reshape(self.grid.shape)
+        # newMinus2 = spsolve( matrixMinus2, constantMinus2.flatten() ).reshape(self.grid.shape)
+
+
+        # newPlus2 = ( np.fft.ifft( np.fft.fft( constantPlus2.flatten() ) * self.inversefft ) ).reshape(self.grid.shape) # its a convolution? so multiplication in fourier space?
+        # newPlus1 = ( np.fft.ifft( np.fft.fft( constantPlus1.flatten() ) * self.inversefft )).reshape(self.grid.shape)
+        # newZero  = ( np.fft.ifft( np.fft.fft( constantZero.flatten() ) * self.inversefft )).reshape(self.grid.shape)
+        # newMinus1 = (np.fft.ifft( np.fft.fft( constantMinus1.flatten() ) * self.inversefft )).reshape(self.grid.shape)
+        # newMinus2 = ( np.fft.ifft( np.fft.fft( constantMinus2.flatten() ) * self.inversefft ) ).reshape(self.grid.shape)  
+
+        newPlus2 = self.applyBCCBStencil( constantPlus2 )
+        newPlus1 = self.applyBCCBStencil( constantPlus1 )
+        newZero  = self.applyBCCBStencil( constantZero )
+        newMinus1 = self.applyBCCBStencil( constantMinus1 )
+        newMinus2 = self.applyBCCBStencil( constantMinus2 )
+      
 
         self.trialWavefunctions.append( Spinor( newPlus2, newPlus1, newZero, newMinus1, newMinus2 ) )
 
 
     def nonLinearCalc( self, mu, lam ):
-        psiPrevious = self.waveFunctions[-1]
+        psiPrevious = self.waveFunction
         psiCurrent = self.trialWavefunctions[-1]
         psiHalf = Spinor( *[ 0.5*(psiPrevious[j] + psiCurrent[j]) for j in [2, 1, 0, -1, -2]] )
 
@@ -282,7 +306,7 @@ class SpinorBECGroundState2D():
         Compute μ and λ, The chemical and magnetic potentials
         These ensure mass and magnetization conservation
         """
-        psiPrevious = self.waveFunctions[-1]
+        psiPrevious = self.waveFunction
         psiCurrent = self.trialWavefunctions[-1]
 
         psiHalf = Spinor( *[0.5*(psiPrevious[j] + psiCurrent[j]) for j in [2, 1, 0, -1, -2]] )
@@ -296,7 +320,12 @@ class SpinorBECGroundState2D():
         
         denom = nHalf * rHalf - mHalf**2
         if denom == 0:
-            return 0, 0
+            # Use the Penrose pseudo-inverse as we know that dHalf,fHalf lies in the column space of n,m,r
+            A = np.array([[nHalf,mHalf],[mHalf,rHalf]])
+            b = np.array([dHalf,fHalf])
+
+            solutionVector = np.linalg.pinv(A)@b
+            return solutionVector[0], solutionVector[1]
         
         mu = (rHalf * dHalf - mHalf * fHalf) / denom
         lam = (nHalf * fHalf - mHalf * dHalf) / denom
@@ -315,11 +344,11 @@ class SpinorBECGroundState2D():
                                 + self.params['c4']/2 * (psiCurrent.localSpinSinglet() + psiPrevious.localSpinSinglet() ) * np.conj( psiHalf.localSpinSinglet() ) 
                                 ).real )
         
-        rolledSpinorX = Spinor( rollWithZeros(psiHalf[2],1,axis=0), rollWithZeros(psiHalf[1],1,axis=0), rollWithZeros(psiHalf[0],1,axis=0), 
-                               rollWithZeros(psiHalf[-1],1,axis=0), rollWithZeros(psiHalf[-2],1,axis=0) )
+        rolledSpinorX = Spinor( np.roll(psiHalf[2],1,axis=0), np.roll(psiHalf[1],1,axis=0), np.roll(psiHalf[0],1,axis=0), 
+                               np.roll(psiHalf[-1],1,axis=0), np.roll(psiHalf[-2],1,axis=0) )
         
-        rolledSpinorY = Spinor( rollWithZeros(psiHalf[2],1,axis=1), rollWithZeros(psiHalf[1],1,axis=1), rollWithZeros(psiHalf[0],1,axis=1), 
-                               rollWithZeros(psiHalf[-1],1,axis=1), rollWithZeros(psiHalf[-2],1,axis=1) )
+        rolledSpinorY = Spinor( np.roll(psiHalf[2],1,axis=1), np.roll(psiHalf[1],1,axis=1), np.roll(psiHalf[0],1,axis=1), 
+                               np.roll(psiHalf[-1],1,axis=1), np.roll(psiHalf[-2],1,axis=1) )
 
         gradTermD = ( (1/(2*self.dx**2))*( abs(rolledSpinorX[2]-psiHalf[2])**2 + abs(rolledSpinorX[1]-psiHalf[1])**2 + abs(rolledSpinorX[0]-psiHalf[0])**2 
                                           + abs(rolledSpinorX[-1]-psiHalf[-1])**2 + abs(rolledSpinorX[-2]-psiHalf[-2])**2  )
@@ -373,9 +402,9 @@ class SpinorBECGroundState3D():
         self.dy:float                         = grid.grid_spacing_y
         self.dz:float                         = grid.grid_spacing_z
         self.dt:float                         = params['dit'] if 'dit' in params.keys() else params['dt']
-        self.waveFunctions: list[Spinor]      = [ psi ] # This will be the actual results over time
+        self.waveFunction: Spinor             =  psi  # This will be the actual results over time
         self.trialWavefunctions: list[Spinor] = [] # This is a helper list
-        self.tolerance: float                 = 1e-6
+        self.tolerance: float                 = 1e-8
         
         # Stabilization parameters (tune these!)
         self.alpha2:float       = 0
@@ -387,32 +416,35 @@ class SpinorBECGroundState3D():
         self.intDebug = False 
         self.gradDebug = False
 
-        nx = self.grid.shape[0]
-        ny = self.grid.shape[1]
-        nz = self.grid.shape[2]
+        self.nx = self.grid.shape[0]
+        self.ny = self.grid.shape[1]
+        self.nz = self.grid.shape[2]
 
-        circulantRow               = np.zeros((nx*ny*nz))
-        circulantRow[0]            = 1/self.dt
-        circulantRow[1]            = 1/(2*self.dx**2)
-        circulantRow[nx]           = 1/(2*self.dy**2)
-        circulantRow[nx*(ny-1)]    = 1/(2*self.dy**2)
-        circulantRow[nx*ny]        = 1/(2*self.dz**2)
-        circulantRow[nx*ny*(nz-1)] = 1/(2*self.dz**2)
-        circulantRow[-1]           = 1/(2*self.dx**2) #We can approximate the boundary conditions as circulant, which is very similar but not quite periodic
+        self.buildBCCB()
 
-        self.inverse = np.fft.ifft( np.diag( 1 / np.fft.fft( circulantRow ) )  ) #Contains all information of the inverse
+    def buildBCCB(self):
+        S = np.zeros((self.nx, self.ny, self.nz))
+        S[0, 0, 0] = 1/self.dt + 1/(2*self.dx**2) + 1/(2*self.dy**2) + 1/(2*self.dz**2)
+        S[1, 0, 0] = S[-1, 0, 0] = -1/(4*self.dx**2)
+        S[0, 1, 0] = S[0, -1, 0] = -1/(4*self.dy**2)
+        S[0, 0 ,1] = S[0, 0, -1] = -1/(4*self.dz**2)
+        self.symbolFFT = np.fft.fftn(S) 
+
+    def applyBCCBStencil(self, waveFunc):
+        return np.fft.ifftn( np.fft.fftn(waveFunc)/self.symbolFFT )
+
 
     def fullStep( self ):
-        self.trialWavefunctions = [self.waveFunctions[-1]]
+        self.trialWavefunctions = [self.waveFunction]
         self.nonlinearStep()
         while abs( self.trialWavefunctions[-2] - self.trialWavefunctions[-1] ) > self.tolerance:
             self.nonlinearStep()
 
-        self.waveFunctions.append( self.trialWavefunctions[-1] )
+        self.waveFunction = self.trialWavefunctions[-1]
     
     def nonlinearStep( self ):
         # Crank-Nicolson iteration
-        psiPrevious = self.waveFunctions[-1]
+        psiPrevious = self.waveFunction
 
         mu, lam = self.computeChemicalPotentials()
         vector = self.nonLinearCalc( mu, lam )
@@ -436,7 +468,7 @@ class SpinorBECGroundState3D():
         # nx = self.grid.shape[0]
         # ny = self.grid.shape[1]
         # nz = self.grid.shape[2]
-        # # If i make dy large, the error seems to reduce significantly, i dont get the same with dx and dz?
+        # If i make dy large, the error seems to reduce significantly, i dont get the same with dx and dz?
 
         # shapeNum = nx * ny * nz
 
@@ -489,17 +521,23 @@ class SpinorBECGroundState3D():
         
         # newMinus2 = spsolve( matrixMinus2, constantMinus2.flatten() ).reshape(self.grid.shape)
 
-        newPlus2 = ( self.inverse @ constantPlus2 ).reshape(self.grid.shape)
-        newPlus1 = ( self.inverse @ constantPlus1 ).reshape(self.grid.shape)
-        newZero = ( self.inverse @ constantZero ).reshape(self.grid.shape)
-        newMinus1 = ( self.inverse @ constantMinus1 ).reshape(self.grid.shape)
-        newMinus2 = ( self.inverse @ constantMinus2 ).reshape(self.grid.shape)
+        # newPlus2 = ( np.fft.ifft( np.fft.fft( constantPlus2.flatten() ) * self.inversefft ) ).reshape(self.grid.shape) # its a convolution? so multiplication in fourier space?
+        # newPlus1 = ( np.fft.ifft( np.fft.fft( constantPlus1.flatten() ) * self.inversefft )).reshape(self.grid.shape)
+        # newZero  = ( np.fft.ifft( np.fft.fft( constantZero.flatten() ) * self.inversefft )).reshape(self.grid.shape)
+        # newMinus1 = (np.fft.ifft( np.fft.fft( constantMinus1.flatten() ) * self.inversefft )).reshape(self.grid.shape)
+        # newMinus2 = ( np.fft.ifft( np.fft.fft( constantMinus2.flatten() ) * self.inversefft ) ).reshape(self.grid.shape)  
+
+        newPlus2 = self.applyBCCBStencil( constantPlus2 )
+        newPlus1 = self.applyBCCBStencil( constantPlus1 )
+        newZero  = self.applyBCCBStencil( constantZero )
+        newMinus1 = self.applyBCCBStencil( constantMinus1 )
+        newMinus2 = self.applyBCCBStencil( constantMinus2 )
 
         self.trialWavefunctions.append( Spinor( newPlus2, newPlus1, newZero, newMinus1, newMinus2 ) )
 
 
     def nonLinearCalc( self, mu, lam ):
-        psiPrevious = self.waveFunctions[-1]
+        psiPrevious = self.waveFunction
         psiCurrent = self.trialWavefunctions[-1]
         psiHalf = Spinor( *[ 0.5*(psiPrevious[j] + psiCurrent[j]) for j in [2, 1, 0, -1, -2]] )
 
@@ -562,7 +600,7 @@ class SpinorBECGroundState3D():
         Compute μ and λ, The chemical and magnetic potentials
         These ensure mass and magnetization conservation
         """
-        psiPrevious = self.waveFunctions[-1]
+        psiPrevious = self.waveFunction
         psiCurrent = self.trialWavefunctions[-1]
 
         psiHalf = Spinor( *[0.5*(psiPrevious[j] + psiCurrent[j]) for j in [2, 1, 0, -1, -2]] )
@@ -572,12 +610,17 @@ class SpinorBECGroundState3D():
         mHalf = psiHalf.mag()
         rHalf = psiHalf.zeeman()
         dHalf, fHalf = self.compute_D_F(psiCurrent, psiPrevious, psiHalf)
-        # dHalf, fHalf = self.verify_D_F()
-        
+
         denom = nHalf * rHalf - mHalf**2
         if denom == 0:
-            return 0, 0
-        
+            # Use the Penrose pseudo-inverse as we know that dHalf,fHalf lies in the column space of n,m,r
+            # i.e we know that if we used the latter method we would have 0/0
+            A = np.array([[nHalf,mHalf],[mHalf,rHalf]])
+            b = np.array([dHalf,fHalf])
+
+            solutionVector = np.linalg.pinv(A)@b
+            return solutionVector[0], solutionVector[1]
+
         mu = (rHalf * dHalf - mHalf * fHalf) / denom
         lam = (nHalf * fHalf - mHalf * dHalf) / denom
         

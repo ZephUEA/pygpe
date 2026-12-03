@@ -3,31 +3,6 @@ from scipy.sparse import diags
 from scipy.sparse.linalg import spsolve
 
 
-def rollWithZeros(arr, shift, axis=None):
-    '''For use with the boundary conditions of 0 at all edges. '''
-    result = np.roll(arr, shift, axis=axis)
-    
-    if axis is None:
-        # Flat roll
-        arr_flat = result.ravel()
-        if shift > 0:
-            arr_flat[:shift] = 0
-        elif shift < 0:
-            arr_flat[shift:] = 0
-        return arr_flat.reshape(result.shape)
-    else:
-        # Roll along specific axis
-        if shift > 0:
-            slices = [slice(None)] * result.ndim
-            slices[axis] = slice(0, shift)
-            result[tuple(slices)] = 0
-        elif shift < 0:
-            slices = [slice(None)] * result.ndim
-            slices[axis] = slice(shift, None)
-            result[tuple(slices)] = 0
-    
-    return result
-
 class Spinor():
     def __init__(self, psiPlus, psiZero, psiMinus ):
         self.plus = psiPlus
@@ -101,7 +76,22 @@ class SpinorBECGroundState2D():
         self.alpha_minus1:float = 0
         self.gradDebug = False
         self.intDebug = False
-        
+
+        self.nx = self.grid.shape[0]
+        self.ny = self.grid.shape[1]
+
+        self.buildBCCB()
+
+    def buildBCCB(self):
+        S = np.zeros(self.grid.shape)
+        S[0, 0] = 1/self.dt + 1/(2*self.dx**2) + 1/(2*self.dy**2)
+        S[1, 0] = S[-1, 0] = -1/(4*self.dx**2)
+        S[0, 1] = S[0, -1] = -1/(4*self.dy**2)
+        self.symbolFFT = np.fft.fft2(S) 
+
+    def applyBCCBStencil(self, waveFunc):
+        return np.fft.ifft2( np.fft.fft2(waveFunc)/self.symbolFFT )
+
 
     def fullStep( self ):
         self.trialWavefunctions = [self.waveFunctions[-1]]
@@ -121,8 +111,8 @@ class SpinorBECGroundState2D():
         # Now add the gradient and time dependent terms to the vector
 
         spaceTimeVector = Spinor( *[((1/self.dt - 1/(2*self.dx**2) - 1/(2*self.dy**2) ) * psiPrevious[j] + 
-                         1/(4*self.dx**2) * ( rollWithZeros(psiPrevious[j], 1, axis=0 ) + rollWithZeros(psiPrevious[j], -1, axis=0 ) ) +  
-                         1/(4*self.dy**2) * ( rollWithZeros(psiPrevious[j], 1, axis=1 ) + rollWithZeros(psiPrevious[j], -1, axis=1 ) )
+                         1/(4*self.dx**2) * ( np.roll(psiPrevious[j], 1, axis=0 ) + np.roll(psiPrevious[j], -1, axis=0 ) ) +  
+                         1/(4*self.dy**2) * ( np.roll(psiPrevious[j], 1, axis=1 ) + np.roll(psiPrevious[j], -1, axis=1 ) )
                          ) for j in [1, 0, -1]] )
 
         if self.intDebug:
@@ -133,33 +123,37 @@ class SpinorBECGroundState2D():
         constantMinus = vector[-1] + spaceTimeVector[-1]
 
 
-        nx = self.grid.shape[0]
-        ny = self.grid.shape[1]
-        shapeNum = nx * ny
-        nyDiag = [-1/(4*self.dy**2)]*nx*(ny-1)
-        nxDiag = ([-1/(4*self.dx**2)]*(nx-1) + [0]) * ny
+        # nx = self.grid.shape[0]
+        # ny = self.grid.shape[1]
+        # shapeNum = nx * ny
+        # nyDiag = [-1/(4*self.dy**2)]*nx*(ny-1)
+        # nxDiag = ([-1/(4*self.dx**2)]*(nx-1) + [0]) * ny
 
-        matrixPlus = diags( [ [self.alpha1 + 1/(self.dt) +1/(2*self.dx**2) + 1/(2*self.dy**2)]*shapeNum, nxDiag, nxDiag, nyDiag, nyDiag], 
-                             [0,1,-1,nx, -nx], shape = (shapeNum,shapeNum), format='csr' )
-        if self.intDebug:
-            matrixPlus = diags([ [self.alpha1 + 1/(self.dt) ]*shapeNum, ], 
-                             [0], shape = (shapeNum,shapeNum), format='csr')
+        # matrixPlus = diags( [ [self.alpha1 + 1/(self.dt) +1/(2*self.dx**2) + 1/(2*self.dy**2)]*shapeNum, nxDiag, nxDiag, nyDiag, nyDiag], 
+        #                      [0,1,-1,nx, -nx], shape = (shapeNum,shapeNum), format='csr' )
+        # if self.intDebug:
+        #     matrixPlus = diags([ [self.alpha1 + 1/(self.dt) ]*shapeNum, ], 
+        #                      [0], shape = (shapeNum,shapeNum), format='csr')
         
-        newPlus = spsolve( matrixPlus, constantPlus.flatten() ).reshape(self.grid.shape)
+        # newPlus = spsolve( matrixPlus, constantPlus.flatten() ).reshape(self.grid.shape)
 
-        matrixZero = diags( [ [self.alpha0 + 1/(self.dt) +1/(2*self.dx**2) + 1/(2*self.dy**2)]*shapeNum, nxDiag, nxDiag, nyDiag, nyDiag], 
-                             [0,1,-1,nx, -nx], shape = (shapeNum,shapeNum), format='csr'  )
-        if self.intDebug:
-            matrixZero = diags([ [self.alpha0 + 1/(self.dt) ]*shapeNum, ], 
-                             [0], shape = (shapeNum,shapeNum), format='csr')
-        newZero = spsolve( matrixZero, constantZero.flatten() ).reshape(self.grid.shape)
+        # matrixZero = diags( [ [self.alpha0 + 1/(self.dt) +1/(2*self.dx**2) + 1/(2*self.dy**2)]*shapeNum, nxDiag, nxDiag, nyDiag, nyDiag], 
+        #                      [0,1,-1,nx, -nx], shape = (shapeNum,shapeNum), format='csr'  )
+        # if self.intDebug:
+        #     matrixZero = diags([ [self.alpha0 + 1/(self.dt) ]*shapeNum, ], 
+        #                      [0], shape = (shapeNum,shapeNum), format='csr')
+        # newZero = spsolve( matrixZero, constantZero.flatten() ).reshape(self.grid.shape)
 
-        matrixMinus = diags( [ [self.alpha_minus1 + 1/(self.dt) +1/(2*self.dx**2) + 1/(2*self.dy**2)]*shapeNum, nxDiag, nxDiag, nyDiag, nyDiag], 
-                             [0,1,-1,nx, -nx], shape = (shapeNum,shapeNum), format='csr'  )
-        if self.intDebug:
-            matrixMinus = diags([ [self.alpha_minus1 + 1/(self.dt) ]*shapeNum, ], 
-                             [0], shape = (shapeNum,shapeNum), format='csr')
-        newMinus = spsolve( matrixMinus, constantMinus.flatten() ).reshape(self.grid.shape)
+        # matrixMinus = diags( [ [self.alpha_minus1 + 1/(self.dt) +1/(2*self.dx**2) + 1/(2*self.dy**2)]*shapeNum, nxDiag, nxDiag, nyDiag, nyDiag], 
+        #                      [0,1,-1,nx, -nx], shape = (shapeNum,shapeNum), format='csr'  )
+        # if self.intDebug:
+        #     matrixMinus = diags([ [self.alpha_minus1 + 1/(self.dt) ]*shapeNum, ], 
+        #                      [0], shape = (shapeNum,shapeNum), format='csr')
+        # newMinus = spsolve( matrixMinus, constantMinus.flatten() ).reshape(self.grid.shape)
+
+        newPlus = self.applyBCCBStencil( constantPlus )
+        newZero  = self.applyBCCBStencil( constantZero )
+        newMinus = self.applyBCCBStencil( constantMinus )
 
         self.trialWavefunctions.append( Spinor( newPlus, newZero, newMinus ) )
 
@@ -249,12 +243,12 @@ class SpinorBECGroundState2D():
             + self.params['q'] * (abs(psiHalf[1])**2 + abs(psiHalf[-1])**2) 
         )
         # What direction is correct to roll?
-        rolledSpinorX = Spinor( rollWithZeros(psiHalf[1],1,axis=0), rollWithZeros(psiHalf[0],1,axis=0), rollWithZeros(psiHalf[-1],1,axis=0) )
-        rolledSpinorY = Spinor( rollWithZeros(psiHalf[1],1,axis=1), rollWithZeros(psiHalf[0],1,axis=1), rollWithZeros(psiHalf[-1],1,axis=1) )
+        rolledSpinorX = Spinor( np.roll(psiHalf[1],1,axis=0), np.roll(psiHalf[0],1,axis=0), np.roll(psiHalf[-1],1,axis=0) )
+        rolledSpinorY = Spinor( np.roll(psiHalf[1],1,axis=1), np.roll(psiHalf[0],1,axis=1), np.roll(psiHalf[-1],1,axis=1) )
 
 
-        rolls = Spinor( *[(1/(2*self.dx**2)) * ( rollWithZeros(psiHalf[j],1,axis=0) + rollWithZeros(psiHalf[j],-1,axis=0) - 2 * psiHalf[j]) * psiHalf[j]
-                    + (1/(2*self.dy**2)) * ( rollWithZeros(psiHalf[j],1,axis=1) + rollWithZeros(psiHalf[j],-1,axis=1) - 2 * psiHalf[j] ) * psiHalf[j] for j in [1,0,-1] ] )
+        rolls = Spinor( *[(1/(2*self.dx**2)) * ( np.roll(psiHalf[j],1,axis=0) + np.roll(psiHalf[j],-1,axis=0) - 2 * psiHalf[j]) * psiHalf[j]
+                    + (1/(2*self.dy**2)) * ( np.roll(psiHalf[j],1,axis=1) + np.roll(psiHalf[j],-1,axis=1) - 2 * psiHalf[j] ) * psiHalf[j] for j in [1,0,-1] ] )
 
         boundary = boundaryTerm( psiHalf, self.dx, self.dy )
 
@@ -415,20 +409,20 @@ def spinIndependentTerm( psiCurrent, psiPrevious ):
 def boundaryTerm( psi, dx, dy ):
     # Integrate psi grad psi around the boundary.
 
-    np.sum( np.conj(psi[1]) * (rollWithZeros( psi[1], 1 , axis=1 ) - psi[1] )[-1,:] )
+    np.sum( np.conj(psi[1]) * (np.roll( psi[1], 1 , axis=1 ) - psi[1] )[-1,:] )
            
 
 
-    return Spinor(*[( 1j*np.sum(( np.conj(psi[j]) * (rollWithZeros( psi[j], 1 , axis=0 ) - psi[j] )/dx)[:,0]  )
-         + 1j*np.sum(( np.conj(psi[j]) * (rollWithZeros( psi[j], 1 , axis=1 ) - psi[j] )/dy )[-1,:]  )
-         + 1j*np.sum(( np.conj(psi[j]) * (-rollWithZeros( psi[j], -1 , axis=0 ) + psi[j] )/dx )[:,-1]  )
-         + 1j*np.sum(( np.conj(psi[j]) * (-rollWithZeros( psi[j], -1 , axis=1 ) + psi[j] )/dy )[0,:]  )
+    return Spinor(*[( 1j*np.sum(( np.conj(psi[j]) * (np.roll( psi[j], 1 , axis=0 ) - psi[j] )/dx)[:,0]  )
+         + 1j*np.sum(( np.conj(psi[j]) * (np.roll( psi[j], 1 , axis=1 ) - psi[j] )/dy )[-1,:]  )
+         + 1j*np.sum(( np.conj(psi[j]) * (-np.roll( psi[j], -1 , axis=0 ) + psi[j] )/dx )[:,-1]  )
+         + 1j*np.sum(( np.conj(psi[j]) * (-np.roll( psi[j], -1 , axis=1 ) + psi[j] )/dy )[0,:]  )
         ) for j in [1,0,-1]])
 
 
 if __name__ == '__main__':
     arr = np.array([[1,2,3,4],[5,6,7,8],[9,10,11,12]])
-    print( rollWithZeros( arr, 1, axis=0))
+    print( np.roll( arr, 1, axis=0))
     print( arr.shape )
 
     nx = 3

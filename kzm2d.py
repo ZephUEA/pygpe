@@ -73,6 +73,17 @@ def countRegions( waveFunc, scalars, orderFunc, frame:int, threshold=0.7, takePi
     return count
         
 
+def domainSize( radii, correlator, transitionIndex ):
+    domainsize = []
+    for i in range( correlator.shape[0] ):
+        if i < transitionIndex:
+            domainsize.append(cp.nan)
+            continue
+        try:
+            domainsize.append( radii[ corr.firstZero( correlator[i,:] ) ] )
+        except ValueError:
+            return cp.array(domainsize)
+    return cp.array(domainsize)
 
 
 
@@ -224,6 +235,17 @@ def plotCoursening( psi, scalars, threshold ):
     plt.legend( ['data', f'best fit b={b}, m={m}'] )
     plt.show()
 
+def correlatorFM( psi:gpe.SpinOneWavefunction, scalars:dict ) -> cp.ndarray:
+    # This is an integral for calculating the product of magnetisation over a given domain
+    nx = scalars["nx"]
+    ny = scalars["ny"]
+    plusComp = cp.array( psi['psi_plus'][()] )
+    minusComp = cp.array( psi['psi_minus'][()] )
+    magnetisation = abs( plusComp ) ** 2 - abs( minusComp ) ** 2
+    magFFT = cp.fft.fft2( magnetisation, axes=(0,1) )
+    autoCorrelation = cp.fft.ifft2( abs( magFFT ) ** 2, axes=(0,1) ).real
+    return autoCorrelation / ( nx * ny )
+
 ######################################################Main###################################################################
 
 
@@ -231,7 +253,7 @@ def plotCoursening( psi, scalars, threshold ):
 def main( recalculate:bool=False ):
 	
     # tau_q = int( os.environ.get('SLURM_ARRAY_TASK_ID') ) ** 2
-    tau_q = 1600
+    tau_q = 3600
     # Generate grid object
     points = (512,512)
     grid_spacings = (0.5,0.5)
@@ -243,22 +265,23 @@ def main( recalculate:bool=False ):
         "c0": 1.085,
         "c2": -0.5,
         "p": 0,
-        "q": 0.5,
+        "q": 1.5,
         "trap": 0.0,
         "n0": 1,
         # Time params
         "dt": (1) * 1e-2,
         "dq": -1,
-        "nt": 600_000,
+        "nt": 2_000_000,
         "t": 0,
         "tau_q":tau_q,
         "frameRate": 1000,
-        "Q_0" : 1.0
+        "Q_0" : 3.0,
+        'qSpace': 0
     }
 
     # Generate wavefunction object, set initial state and add noise
     psi = gpe.SpinOneWavefunction(grid)
-    psi.set_ground_state("BA", params)
+    psi.set_ground_state("polar", params)
     psi.add_noise("all", 0.0, 1e-4)
 
     psi.fft()  # Ensures k-space wavefunction components are up-to-date before evolution
@@ -270,7 +293,7 @@ def main( recalculate:bool=False ):
     # filePath = f"./{targetDirectory}/" + fileName
 
     targetDirectory = "data"
-    fileName = 'kzm_2d_t_1600.hdf5'
+    fileName = 'kzm_2d_polar_3600.hdf5'
     filePath = './data/' + fileName
 
     if not os.path.exists( filePath ) or recalculate:
@@ -299,19 +322,41 @@ def main( recalculate:bool=False ):
 if __name__ == "__main__":
     # main()
 
+    file =  h5py.File( './data/kzm_2d_t_400.hdf5', 'r')
+    wavefunc = file['wavefunction']
+    scalars = hdf5ReadScalars( file )
+    circles = corr.createCircles( ( scalars['nx'], scalars['ny'] ), stepsize=1, threshold=256 )
+
+    correlations = []
+    domains = []
+    os.makedirs('frames', exist_ok=True)
+    for frame in range(scalars["nt"]//scalars["frameRate"]):
+        # ani.allComponentFrame( wavefuncPolar, scalars, frame, 'frames' )
+        # ani.allArgsFrame( wavefunc, scalars, frame, 'frames')
+        # ani.takeFrame( wavefuncPolar, scalars, 'frames', frame, 'MAG','')
+        domains.append( countDomains( wavefunc, scalars, frame ) )
+        pass
+    # ani.movieFromFrames( 'testVideos/kzm3600PolarAllArgs.mp4', 'frames' )
+
+
+    plt.plot(cp.linspace(0, scalars['dt']*scalars['nt'], scalars['nt']//scalars['frameRate']), scalars['nx']*scalars['dx']/cp.sqrt(domains) )
+    plt.show()
+
+
     
-    file1 = h5py.File( './data/kzm_2d_t_400.hdf5', 'r')
-    file2 = h5py.File( './data/kzm_2d_t_900.hdf5', 'r')
-    file3 = h5py.File( './data/kzm_2d_t_1600.hdf5', 'r')
-    file4 = h5py.File( './data/kzm_2d_t_2500.hdf5', 'r')
+    
+    # file1 = h5py.File( './data/kzm_2d_t_400.hdf5', 'r')
+    # file2 = h5py.File( './data/kzm_2d_t_900.hdf5', 'r')
+    # file3 = h5py.File( './data/kzm_2d_t_1600.hdf5', 'r')
+    # file4 = h5py.File( './data/kzm_2d_t_2500.hdf5', 'r')
     
 
-    waveFunc400 = file1['wavefunction']
-    waveFunc900 = file2['wavefunction']
-    waveFunc1600 = file3['wavefunction']
-    waveFunc2500 = file4['wavefunction']
+    # waveFunc400 = file1['wavefunction']
+    # waveFunc900 = file2['wavefunction']
+    # waveFunc1600 = file3['wavefunction']
+    # waveFunc2500 = file4['wavefunction']
 
-    scalars = hdf5ReadScalars( file1 )
+    # scalars = hdf5ReadScalars( file1 )
     
     # xs = cp.arange( -scalars['nx']//2, scalars['nx']//2 ) * scalars['dx']   
     # ys = cp.arange( -scalars['ny']//2, scalars['ny']//2 ) * scalars['dy']   
@@ -319,38 +364,38 @@ if __name__ == "__main__":
     # xMesh, yMesh = cp.meshgrid( xs, ys, indexing='ij' )
 
     # # We want frames with index 0, 61, 305 and 599 for both the above wavefunctions
-    # fig, axs = plt.subplots(nrows=2,ncols=3, figsize=(10,9))
+    # fig, axs = plt.subplots(nrows=3,ncols=2, figsize=(8,9))
     # for position, frame in enumerate( [61,305,599] ):
-    #     mag = axs[0][position].pcolormesh(
+    #     mag = axs[position][0].pcolormesh(
     #             handle_array( xMesh ),
     #             handle_array( yMesh ),
-    #             handle_array( abs( waveFunc400["psi_plus"][ :, :, frame ] ) ** 2 - abs( waveFunc400["psi_minus"][ :, :, frame ] ) ** 2 ), 
-    #             vmin=-1, vmax=1 )
-    #     axs[0][position].set_aspect('equal')
-    #     mag = axs[1][position].pcolormesh(
+    #             ( cp.angle( waveFunc400["psi_plus"][ :, :, frame ] ) - cp.angle( waveFunc400["psi_plus"][0,0,frame])) % (2*cp.pi), 
+    #             vmin=0, vmax=2*cp.pi, cmap='jet' )
+    #     axs[position][0].set_aspect('equal')
+    #     mag = axs[position][1].pcolormesh(
     #             handle_array( xMesh ),
     #             handle_array( yMesh ),
-    #             handle_array( abs( waveFunc2500["psi_plus"][ :, :, frame ] ) ** 2 - abs( waveFunc2500["psi_minus"][ :, :, frame ] ) ** 2 ), 
-    #             vmin=-1, vmax=1 )
-    #     axs[1][position].set_aspect('equal')
+    #             ( cp.angle( waveFunc2500["psi_plus"][ :, :, frame ] ) - cp.angle( waveFunc2500["psi_plus"][0,0,frame])) % (2*cp.pi), 
+    #             vmin=0, vmax=2*cp.pi, cmap='jet' )
+    #     axs[position][1].set_aspect('equal')
         
     # for position in range(3):
-    #     axs[0][position].axes.get_yaxis().set_visible(False)
-    #     axs[0][position].axes.get_xaxis().set_visible(False)
-    #     axs[1][position].axes.get_yaxis().set_visible(False)
-    #     axs[1][position].axes.get_xaxis().set_visible(False)
+    #     axs[position][0].axes.get_yaxis().set_visible(False)
+    #     axs[position][0].axes.get_xaxis().set_visible(False)
+    #     axs[position][1].axes.get_yaxis().set_visible(False)
+    #     axs[position][1].axes.get_xaxis().set_visible(False)
     
-    # labels = ['a)','b)','c)','d)','e)','f)']
-    # for index, ax in enumerate(axs.flat):
-    #     ax.annotate(labels[index], xy=(0, 1), xytext=(-20, 10), 
-    #             xycoords='axes fraction', textcoords='offset points',
-    #             fontsize=16, fontweight='bold', ha='left', va='bottom')
-    # plt.tight_layout()
-    # fig.subplots_adjust(bottom=0.2)
-    # cbar_ax = fig.add_axes([0.15, 0.1, 0.7, 0.05])
-    # fig.colorbar(mag, cax=cbar_ax, orientation='horizontal')
-    # # plt.show()
-    # plt.savefig( './transitionPictures.png' )
+    # col_labels = [r'$\tau_Q=400t_s$', r'$\tau_Q=2500t_s$']
+    # axs[0][0].set_title(col_labels[0], fontsize=16, fontweight='bold', loc='left')
+    # axs[0][1].set_title(col_labels[1], fontsize=16, fontweight='bold', loc='left')
+
+    # plt.tight_layout(rect=[0, 0, 0.85, 1])
+    # # fig.subplots_adjust(left=0.1)
+    # cbar_ax = fig.add_axes([0.85, 0.1, 0.05, 0.8])
+    # cbar = fig.colorbar(mag, cax=cbar_ax)
+    # cbar.ax.tick_params(labelsize=14, width=1.5, length=6)
+    # plt.show()
+    # # plt.savefig( './transitionPictures.png' )
     # plt.cla()
 
 
@@ -401,77 +446,79 @@ if __name__ == "__main__":
     #         bbox_inches='tight', dpi=300)
 
 
-    mpl.rcdefaults()  # Reset all rcParams to default
-    plt.style.use('default')  # Use default style
-    plt.rcParams['axes.grid'] = False
-    fig, axs = plt.subplots( nrows=2, ncols=2, figsize=(8, 8) )
-    threshold = 0.7
+    # mpl.rcdefaults()  # Reset all rcParams to default
+    # plt.style.use('default')  # Use default style
+    # plt.rcParams['axes.grid'] = False
+    # fig, axs = plt.subplots( nrows=2, ncols=2, figsize=(8, 8) )
+    # threshold = 0.7
     
-    x, y = countDomains( waveFunc400, scalars, 61, threshold=threshold, takePicture=True )
-    print( f'{threshold}: {countDomains(waveFunc400, scalars, 61, threshold=threshold)}')
+    # x, y = countDomains( waveFunc400, scalars, 61, threshold=threshold, takePicture=True )
+    # print( f'{threshold}: {countDomains(waveFunc400, scalars, 61, threshold=threshold)}')
     
-    axs[0][0].set_facecolor('blue')
-    # Plot the points
-    axs[0][0].scatter( x, y, c='white', s=1, marker='.')
+    # axs[0][0].set_facecolor('blue')
+    # # Plot the points
+    # axs[0][0].scatter( x, y, c='white', s=1, marker='.')
 
-    # Set aspect ratio to be equal
-    axs[0][0].set_aspect('equal')
-    axs[0][0].set_xlim(min(x), max(x))
-    axs[0][0].set_ylim(min(y), max(y))
-    axs[0][0].grid(False)
-    axs[0][0].axes.get_yaxis().set_visible(False)
-    axs[0][0].axes.get_xaxis().set_visible(False)
+    # # Set aspect ratio to be equal
+    # axs[0][0].set_aspect('equal')
+    # axs[0][0].set_xlim(min(x), max(x))
+    # axs[0][0].set_ylim(min(y), max(y))
+    # axs[0][0].grid(False)
+    # axs[0][0].axes.get_yaxis().set_visible(False)
+    # axs[0][0].axes.get_xaxis().set_visible(False)
 
-    x, y = countDomains( waveFunc400, scalars, 65, threshold=threshold, takePicture=True )
-    print( f'{threshold}: {countDomains(waveFunc400, scalars, 65, threshold=threshold)}')
-    axs[0][1].set_facecolor('blue')
-    # Plot the points
-    axs[0][1].scatter(x, y, c='white', s=1, marker='.')
-    # Set aspect ratio to be equal
-    axs[0][1].set_aspect('equal')
-    axs[0][1].set_xlim(min(x), max(x))
-    axs[0][1].set_ylim(min(y), max(y))
-    axs[0][1].grid(False)
-    axs[0][1].axes.get_yaxis().set_visible(False)
-    axs[0][1].axes.get_xaxis().set_visible(False)
+    # x, y = countDomains( waveFunc400, scalars, 65, threshold=threshold, takePicture=True )
+    # print( f'{threshold}: {countDomains(waveFunc400, scalars, 65, threshold=threshold)}')
+    # axs[0][1].set_facecolor('blue')
+    # # Plot the points
+    # axs[0][1].scatter(x, y, c='white', s=1, marker='.')
+    # # Set aspect ratio to be equal
+    # axs[0][1].set_aspect('equal')
+    # axs[0][1].set_xlim(min(x), max(x))
+    # axs[0][1].set_ylim(min(y), max(y))
+    # axs[0][1].grid(False)
+    # axs[0][1].axes.get_yaxis().set_visible(False)
+    # axs[0][1].axes.get_xaxis().set_visible(False)
 
-    x, y = countDomains( waveFunc400, scalars, 140, threshold=threshold, takePicture=True )
-    print( f'{threshold}: {countDomains(waveFunc400, scalars, 140, threshold=threshold)}')
-    axs[1][0].set_facecolor('blue')
-    # Plot the points
-    axs[1][0].scatter(x, y, c='white', s=1, marker='.')
-    # Set aspect ratio to be equal
-    axs[1][0].set_aspect('equal')
-    axs[1][0].set_xlim(min(x), max(x))
-    axs[1][0].set_ylim(min(y), max(y))
-    axs[1][0].grid(False)
-    axs[1][0].axes.get_yaxis().set_visible(False)
-    axs[1][0].axes.get_xaxis().set_visible(False)
+    # x, y = countDomains( waveFunc400, scalars, 140, threshold=threshold, takePicture=True )
+    # print( f'{threshold}: {countDomains(waveFunc400, scalars, 140, threshold=threshold)}')
+    # axs[1][0].set_facecolor('blue')
+    # # Plot the points
+    # axs[1][0].scatter(x, y, c='white', s=1, marker='.')
+    # # Set aspect ratio to be equal
+    # axs[1][0].set_aspect('equal')
+    # axs[1][0].set_xlim(min(x), max(x))
+    # axs[1][0].set_ylim(min(y), max(y))
+    # axs[1][0].grid(False)
+    # axs[1][0].axes.get_yaxis().set_visible(False)
+    # axs[1][0].axes.get_xaxis().set_visible(False)
 
-    x, y = countDomains( waveFunc400, scalars, 305, threshold=threshold, takePicture=True )
-    print( f'{threshold}: {countDomains(waveFunc400, scalars, 305, threshold=threshold)}')
-    axs[1][1].set_facecolor('blue')
-    # Plot the points
-    axs[1][1].scatter(x, y, c='white', s=1, marker='.')
-    # Set aspect ratio to be equal
-    axs[1][1].set_aspect('equal')
-    axs[1][1].set_xlim(min(x), max(x))
-    axs[1][1].set_ylim(min(y), max(y))
-    axs[1][1].grid(False)
-    axs[1][1].axes.get_yaxis().set_visible(False)
-    axs[1][1].axes.get_xaxis().set_visible(False)
+    # x, y = countDomains( waveFunc400, scalars, 305, threshold=threshold, takePicture=True )
+    # print( f'{threshold}: {countDomains(waveFunc400, scalars, 305, threshold=threshold)}')
+    # axs[1][1].set_facecolor('blue')
+    # # Plot the points
+    # axs[1][1].scatter(x, y, c='white', s=1, marker='.')
+    # # Set aspect ratio to be equal
+    # axs[1][1].set_aspect('equal')
+    # axs[1][1].set_xlim(min(x), max(x))
+    # axs[1][1].set_ylim(min(y), max(y))
+    # axs[1][1].grid(False)
+    # axs[1][1].axes.get_yaxis().set_visible(False)
+    # axs[1][1].axes.get_xaxis().set_visible(False)
 
-    labels = ['a)','b)','c)','d)']
-    for index, ax in enumerate(axs.flat):
-        ax.annotate(labels[index], xy=(0, 1), xytext=(-20, 10), 
-                xycoords='axes fraction', textcoords='offset points',
-                fontsize=16, fontweight='bold', ha='left', va='bottom')
+    # labels = ['a)','b)','c)','d)']
+    # for index, ax in enumerate(axs.flat):
+    #     ax.annotate(labels[index], xy=(0, 1), xytext=(-20, 10), 
+    #             xycoords='axes fraction', textcoords='offset points',
+    #             fontsize=16, fontweight='bold', ha='left', va='bottom')
 
-    plt.tight_layout()
-    # plt.show()
-    # plt.savefig(f'./pointAlgorithm.png' )
-    plt.savefig('./pointAlgorithmOverTime.png', facecolor='white', edgecolor='none', 
-            bbox_inches='tight', dpi=300)
+    # plt.tight_layout()
+    # # plt.show()
+    # # plt.savefig(f'./pointAlgorithm.png' )
+    # plt.savefig('./pointAlgorithmOverTime.png', facecolor='white', edgecolor='none', 
+    #         bbox_inches='tight', dpi=300)
+
+
 
     # fig, ax = plt.subplots()
     # area = scalars['nx'] * scalars['ny']
@@ -492,9 +539,11 @@ if __name__ == "__main__":
     # times4 = cp.linspace( -1, (scalars['nt'] * scalars['dt'] )/2500 - 1, scalars['nt']//scalars['frameRate'] )
     # plt.plot( times4[:500], densities4[:500] )
 
-    # plt.xlabel( r'$t/\tau_Q$' )
-    # plt.ylabel( r'$N_0$' )
-    # plt.legend([r'$\tau_q=400$',r'$\tau_q=900$',r'$\tau_q=1600$',r'$\tau_q=2500$'], loc='lower left')
+    # ax.set_xlabel(r'$t/\tau_Q$', fontsize=16)
+    # ax.set_ylabel(r'$N_0/N$', fontsize=16)
+    # ax.legend([r'$\tau_Q=400$', r'$\tau_Q=900$', r'$\tau_Q=1600$', r'$\tau_Q=2500$'],
+    #       loc='lower left', fontsize=13)
+    # ax.tick_params(axis='both', labelsize=14)
 
     # sub_ax = inset_axes(
     # parent_axes=ax,
@@ -519,8 +568,9 @@ if __name__ == "__main__":
     # times4 = cp.linspace( -1, (scalars['nt'] * scalars['dt'] )/2500 - 1, scalars['nt']//scalars['frameRate'] )
     # plt.plot( times4[:500], densities4[:500] )
     
-    # plt.yticks([0.2,0.5])
-    # plt.xlabel( r'$t/\tau_Q$' )
-    # plt.ylabel( r'$N_1$' )
-    # plt.show()
-    # plt.savefig('./paperCharts/zeroCompDensity.png')
+    # sub_ax.set_yticks([0.2, 0.5])
+    # sub_ax.set_xlabel(r'$t/\tau_Q$', fontsize=13)
+    # sub_ax.set_ylabel(r'$N_1/N$', fontsize=13)
+    # sub_ax.tick_params(axis='both', labelsize=11)
+    # # plt.show()
+    # plt.savefig('./paperCharts/zeroCompDensity.png',bbox_inches='tight')
