@@ -284,6 +284,122 @@ class SpinorBECGroundState2D():
     
     
 
+class SpinorBECGroundState4D(SpinorBECGroundState2D):
+    """4D version of :class:`SpinorBECGroundState2D`.
+
+    The scheme is identical; the only changes are that every finite-difference
+    Laplacian / gradient term (the BCCB matrix, the explicit Crank-Nicolson
+    term and the gradient energy in the chemical potentials) runs over all
+    four axes (x, y, z, w) instead of just x and y.
+    """
+
+    def __init__(self, grid, params, psi, tolerance=1e-12):
+        """
+        Parameters:
+        -----------
+        grid : 4D Grid object
+        params : dict with 'c0', 'c2', 'trap', 'dt', 'q'
+        psi : Spinor Object
+        """
+        if grid.ndim != 4:
+            raise ValueError(f"SpinorBECGroundState4D needs a 4D grid, got {grid.ndim}D")
+        self.spacings = (
+            grid.grid_spacing_x,
+            grid.grid_spacing_y,
+            grid.grid_spacing_z,
+            grid.grid_spacing_w,
+        )
+        super().__init__(grid, params, psi, tolerance)
+        self.nz = self.grid.shape[2]
+        self.nw = self.grid.shape[3]
+
+    def buildBCCB(self):
+        S = np.zeros(self.grid.shape)
+        S[0, 0, 0, 0] = 1/self.dt + sum(1/(2*d**2) for d in self.spacings)
+        for axis, d in enumerate(self.spacings):
+            for shift in (1, -1):
+                index = [0, 0, 0, 0]
+                index[axis] = shift
+                S[tuple(index)] = -1/(4*d**2)
+        self.symbolFFT = np.fft.fftn(S)
+
+    def applyBCCBStencil(self, waveFunc):
+        return np.fft.ifftn( np.fft.fftn(waveFunc)/self.symbolFFT )
+
+    def _explicitLaplacianTerm(self, psi):
+        """(1/dt + 1/2 Laplacian) psi, the explicit half of Crank-Nicolson."""
+        result = (1/self.dt - sum(1/(2*d**2) for d in self.spacings)) * psi
+        for axis, d in enumerate(self.spacings):
+            result = result + 1/(4*d**2) * ( np.roll(psi, 1, axis=axis) + np.roll(psi, -1, axis=axis) )
+        return result
+
+    def nonlinearStep( self ):
+        # Crank-Nicolson iteration
+        psiPrevious = self.waveFunctions[-1]
+
+        mu, lam = self.computeChemicalPotentials()
+        vector = self.nonLinearCalc( mu, lam )
+        # Now add the gradient and time dependent terms to the vector
+
+        spaceTimeVector = Spinor( *[ self._explicitLaplacianTerm(psiPrevious[j]) for j in [1, 0, -1]] )
+
+        if self.intDebug:
+            spaceTimeVector = Spinor(*[ 1/self.dt * psiPrevious[j] for j in [1,0,-1]])
+
+        constantPlus = vector[1] + spaceTimeVector[1]
+        constantZero = vector[0] + spaceTimeVector[0]
+        constantMinus = vector[-1] + spaceTimeVector[-1]
+
+        newPlus = self.applyBCCBStencil( constantPlus )
+        newZero  = self.applyBCCBStencil( constantZero )
+        newMinus = self.applyBCCBStencil( constantMinus )
+
+        self.trialWavefunctions.append( Spinor( newPlus, newZero, newMinus ) )
+
+    def compute_D_F( self, psiCurrent, psiPrevious, psiHalf ):
+
+        psiSumTerm = sumTerm( psiCurrent, psiPrevious )
+        psiDiffTerm = differenceTerm( psiCurrent, psiPrevious )
+        psiSpinIndTerm = spinIndependentTerm( psiCurrent, psiPrevious )
+
+        posIndependentTermD = (
+            self.params['c0']/2 * psiSpinIndTerm[0] * abs(psiHalf[0])**2
+            + (self.params['c0'] - self.params['c2'])/2 * ( psiDiffTerm[1] * abs(psiHalf[1])**2 + psiDiffTerm[-1] * abs(psiHalf[-1])**2 )
+            + self.params['c2'] * ( psiHalf[-1]*np.conj(psiCurrent[0]**2 + psiPrevious[0]**2) * psiHalf[1]
+                                   + np.conj(psiHalf[0]**2) * (psiCurrent[-1]*psiCurrent[1] + psiPrevious[-1]*psiPrevious[1]) ).real
+            + (self.params['c0'] + self.params['c2'])/2 * ( psiSumTerm[1] * abs(psiHalf[1])**2 + psiSumTerm[-1] * abs(psiHalf[-1])**2 + psiSumTerm[0] * abs(psiHalf[0])**2 )
+            + self.params['q'] * (abs(psiHalf[1])**2 + abs(psiHalf[-1])**2)
+        )
+
+        # Forward-difference gradient energy summed over all four axes
+        gradTermD = 0
+        gradTermF = 0
+        for axis, d in enumerate(self.spacings):
+            gradSq = Spinor( *[ abs(np.roll(psiHalf[j], 1, axis=axis) - psiHalf[j])**2 for j in [1, 0, -1] ] )
+            gradTermD = gradTermD + (1/(2*d**2)) * ( gradSq[1] + gradSq[0] + gradSq[-1] )
+            gradTermF = gradTermF + (1/(2*d**2)) * ( gradSq[1] - gradSq[-1] )
+
+        trapTermD = self.params['trap'] * ( abs(psiHalf[1])**2 + abs(psiHalf[0])**2 + abs(psiHalf[-1])**2 )
+
+        posIndependentTermF = (
+            (self.params['c0'] - self.params['c2'])/2 * ( psiDiffTerm[1] * abs(psiHalf[1])**2 - psiDiffTerm[-1] * abs(psiHalf[-1])**2 )
+            + (self.params['c0'] + self.params['c2'])/2 * ( psiSumTerm[1] * abs(psiHalf[1])**2 -  psiSumTerm[-1] * abs(psiHalf[-1])**2)
+            +  self.params['q'] * (abs(psiHalf[1])**2 - abs(psiHalf[-1])**2)
+        )
+
+        trapTermF = (self.params['trap']) * ( abs(psiHalf[1])**2 - abs(psiHalf[-1])**2 )
+
+        # The grid is periodic, so there is no boundary term here
+        # (boundaryTerm is 2D only and only used for gradDebug in the 2D class).
+        if self.gradDebug:
+            return ( np.sum( gradTermD ), np.sum( gradTermF ) )
+
+        if self.intDebug:
+            return ( np.sum( posIndependentTermD ), np.sum( posIndependentTermF ) )
+
+        return ( np.sum( gradTermD + trapTermD + posIndependentTermD ), np.sum( gradTermF + trapTermF + posIndependentTermF ) )
+
+
 class Spinor2dGroundStatePrime():
     def __init__(self, grid, params,  psi ):
         """
