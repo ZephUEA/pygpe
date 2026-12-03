@@ -326,6 +326,21 @@ class SpinorBECGroundState4D(SpinorBECGroundState2D):
     def applyBCCBStencil(self, waveFunc):
         return np.fft.ifftn( np.fft.fftn(waveFunc)/self.symbolFFT )
 
+    def fullStep( self ):
+        """As the 2D version, but only stores what the scheme needs to save memory:
+        waveFunctions holds just the latest step, and trialWavefunctions just
+        the last two iterates. Save self.waveFunctions[-1] yourself if you want
+        a history.
+        """
+        self.trialWavefunctions = [self.waveFunctions[-1]]
+        self.nonlinearStep()
+        while abs( self.trialWavefunctions[-2] - self.trialWavefunctions[-1] ) > self.tolerance**2:
+            self.trialWavefunctions = self.trialWavefunctions[-1:]
+            self.nonlinearStep()
+
+        self.waveFunctions = [ self.trialWavefunctions[-1] ]
+        self.trialWavefunctions = []
+
     def _explicitLaplacianTerm(self, psi):
         """(1/dt + 1/2 Laplacian) psi, the explicit half of Crank-Nicolson."""
         result = (1/self.dt - sum(1/(2*d**2) for d in self.spacings)) * psi
