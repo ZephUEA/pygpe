@@ -61,7 +61,7 @@ class _DataManager(ABC):
                 file.create_dataset(dmp.GRID_NX, data=grid.num_points_x)
                 file.create_dataset(dmp.GRID_NY, data=grid.num_points_y)
                 file.create_dataset(dmp.GRID_NZ, data=grid.num_points_z)
-                file.create_dataset(dmp.GRID_ZW, data=grid.num_points_w)
+                file.create_dataset(dmp.GRID_NW, data=grid.num_points_w)
                 file.create_dataset(dmp.GRID_DX, data=grid.grid_spacing_x)
                 file.create_dataset(dmp.GRID_DY, data=grid.grid_spacing_y)
                 file.create_dataset(dmp.GRID_DZ, data=grid.grid_spacing_z)

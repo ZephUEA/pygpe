@@ -9,11 +9,13 @@ within the data HDF5 files.
 GRID_NX = "grid/nx"
 GRID_NY = "grid/ny"
 GRID_NZ = "grid/nz"
+GRID_NW = "grid/nw"
 
 # Grid spacings
 GRID_DX = "grid/dx"
 GRID_DY = "grid/dy"
 GRID_DZ = "grid/dz"
+GRID_DW = "grid/dw"
 
 # Parameters root
 PARAMETERS = "parameters"
